@@ -176,7 +176,12 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
         "anc <- fastAnc(phy_x, x[phy_x$tip.label])   # Brownian motion, maximum likelihood",
         `node_vals <- data.frame(node = c(match(names(x), phy$tip.label), map_nodes(phy, phy_x)), ${a} = ${sc.log ? "10^" : ""}c(x, anc))`,
         "tree <- full_join(tree, node_vals, by = \"node\")");
-      branchAes = `aes(colour = ${a}), continuous = "colour"`;
+      // ggtree blends colours along branches only for rectangular, slanted and circular layouts
+      if (["rectangular", "slanted", "circular", "fan"].includes(lay.type)) branchAes = `aes(colour = ${a}), continuous = "colour"`;
+      else {
+        branchAes = `aes(colour = ${a})`;
+        notes.push("ggtree can't blend colours along rounded, curved or elliptic branches, so each branch takes the value at its end node.");
+      }
       branchScale = scaleLine("colour", asrCol);
     } else {
       w(`states <- setNames(as.character(${sv(asrCol)}), dat$label)`,
