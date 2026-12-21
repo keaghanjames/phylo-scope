@@ -135,3 +135,4 @@
 .ps-slider { width: 96px; accent-color: var(--ps-accent); margin: 0; }
 .ps-slider.auto { opacity: 0.35; }
 .ps-num-wrap .ps-num { width: 54px; text-align: right; font-variant-numeric: tabular-nums; }
+.ps-build { font-weight: 400; font-size: 11px; color: var(--ps-dim); margin-left: 2px; font-family: ui-monospace, Menlo, monospace; }

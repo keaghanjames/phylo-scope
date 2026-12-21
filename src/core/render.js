@@ -637,25 +637,70 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
         return "M" + pt(P(up, pp)) + arcTo(up, pp, pc) + "L" + pt(P(uc, pc));
     }
   }
+  // Points (u, p) along an edge, following the same shape as edgePath for the current layout.
+  function edgePointsUP(up, pp, uc, pc) {
+    const pts = [[up, pp]];
+    const line = (u1, p1, n = 1) => { const [u0, p0] = pts[pts.length - 1]; for (let k = 1; k <= n; k++) pts.push([u0 + (u1 - u0) * k / n, p0 + (p1 - p0) * k / n]); };
+    const cubic = (a, b, c, n = 16) => {
+      const [u0, p0] = pts[pts.length - 1];
+      for (let k = 1; k <= n; k++) {
+        const t = k / n, m = 1 - t;
+        pts.push([m * m * m * u0 + 3 * m * m * t * a[0] + 3 * m * t * t * b[0] + t * t * t * c[0], m * m * m * p0 + 3 * m * m * t * a[1] + 3 * m * t * t * b[1] + t * t * t * c[1]]);
+      }
+    };
+    const kk = 0.5523;
+    switch (type) {
+      case "slanted": line(uc, pc); break;
+      case "roundrect": {
+        const f = Math.max(0, Math.min(1, lay.rounding ?? 0.5));
+        const rr = f * Math.min(Math.abs(uc - up), Math.abs(pc - pp) * cs.ky);
+        if (rr < 0.05 || Math.abs(pc - pp) < 1e-9) { line(up, pc); line(uc, pc); break; }
+        const sgn = pc > pp ? 1 : -1; const pMid = pc - sgn * rr / cs.ky;
+        line(up, pMid); cubic([up, pMid + sgn * kk * rr / cs.ky], [up + (1 - kk) * rr, pc], [up + rr, pc]); line(uc, pc);
+        break;
+      }
+      case "ellipse": cubic([up, pp + kk * (pc - pp)], [uc - kk * (uc - up), pc], [uc, pc], 24); break;
+      case "curved": {
+        const dv = Math.abs(pc - pp) * cs.ky;
+        const len = Math.min(Math.abs(uc - up), Math.max(4, dv * (lay.curveLength ?? 1)));
+        cubic([up + len / 2, pp], [up + len / 2, pc], [up + len, pc]);
+        if (up + len < uc - 1e-6) line(uc, pc);
+        break;
+      }
+      default: line(up, pc, cs.kind === "polar" ? Math.max(1, Math.ceil(Math.abs(pc - pp) / nSlots * 360 / 3)) : 1); line(uc, pc);
+    }
+    return pts;
+  }
+
   function segmentedEdge(info, parentInfo, c0, c1, scaleFn, discrete) {
-    // split an edge into a connector (parent colour) + a stem coloured along a gradient
-    const up = U(parentInfo.depth), uc = U(info.depth);
-    const pp = parentInfo.pos, pc = info.pos;
-    const out = [];
-    const connector = cs.kind === "free" ? null : (type === "slanted" || type === "ellipse" || type === "curved") ? null : "M" + pt(P(up, pp)) + arcTo(up, pp, pc);
+    // colour an edge along its length (contMap style), following the layout's branch shape
     const isLogScale = !discrete && branchASR?.scale?.log && c0 > 0 && c1 > 0;
     const colorAt = (t) => discrete ? (t < 0.5 ? c0 : c1) : scaleFn(isLogScale ? c0 * Math.pow(c1 / c0, t) : c0 + (c1 - c0) * t);
-    if (connector) out.push(el("path", { d: connector, ...baseStroke, stroke: discrete ? c0 : scaleFn(c0) }));
-    const a = cs.kind === "free" ? freeXY(parentInfo.node.id) : (connector ? P(up, pc) : P(up, pp));
-    const b = cs.kind === "free" ? freeXY(info.node.id) : P(uc, pc);
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const nseg = discrete ? 2 : Math.max(1, Math.min(40, Math.ceil(len / 2.5)));
-    for (let k = 0; k < nseg; k++) {
-      const t0 = k / nseg, t1 = (k + 1) / nseg;
-      const x0 = a[0] + (b[0] - a[0]) * t0, y0 = a[1] + (b[1] - a[1]) * t0;
-      const x1 = a[0] + (b[0] - a[0]) * t1, y1 = a[1] + (b[1] - a[1]) * t1;
-      out.push(el("path", { d: `M${r2(x0)},${r2(y0)}L${r2(x1)},${r2(y1)}`, ...baseStroke, "stroke-linecap": k < nseg - 1 ? "butt" : br.lineCap, stroke: colorAt((t0 + t1) / 2) }));
+    let pts; // screen points with their position t (0 at parent, 1 at child) along the depth axis
+    if (cs.kind === "free") {
+      const a = freeXY(parentInfo.node.id), b = freeXY(info.node.id);
+      pts = [[...a, 0], [...b, 1]];
+    } else {
+      const up = U(parentInfo.depth), uc = U(info.depth);
+      const span = (uc - up) || 1;
+      pts = edgePointsUP(up, parentInfo.pos, uc, info.pos).map(([u, p]) => [...P(u, p), Math.max(0, Math.min(1, (u - up) / span))]);
     }
+    // merge into runs of similar colour, splitting long straight pieces so the gradient is smooth
+    const out = []; let run = [pts[0]]; let runColor = null;
+    const flush = () => { if (run.length > 1) out.push(el("path", { d: "M" + run.map((q) => `${r2(q[0])},${r2(q[1])}`).join("L"), ...baseStroke, stroke: runColor })); };
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0, t0] = pts[i - 1], [x1, y1, t1] = pts[i];
+      const n = discrete ? (t0 < 0.5 && t1 > 0.5 ? 2 : 1) : Math.max(1, Math.min(40, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2.5)));
+      for (let k = 1; k <= n; k++) {
+        const fa = (k - 1) / n, fb = k / n;
+        const q = [x0 + (x1 - x0) * fb, y0 + (y1 - y0) * fb, t0 + (t1 - t0) * fb];
+        const c = colorAt(t0 + (t1 - t0) * (fa + fb) / 2);
+        if (runColor === null) runColor = c;
+        if (c !== runColor) { const last = run[run.length - 1]; flush(); run = [last]; runColor = c; }
+        run.push(q);
+      }
+    }
+    flush();
     return out;
   }
 

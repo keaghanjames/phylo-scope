@@ -15,6 +15,8 @@ import { Row, Num, Bool, Select, Color, Section, Text } from "./Fields.jsx";
 import "./studio.css";
 
 const BASE = import.meta.env.BASE_URL;
+/* global __PHYLOSCOPE_BUILD__ */
+const BUILD = typeof __PHYLOSCOPE_BUILD__ !== "undefined" ? __PHYLOSCOPE_BUILD__ : "dev";
 const STORE_KEY = "phyloscope2-project";
 
 // ------------------------------------------------------------ document state + history
@@ -230,7 +232,7 @@ export default function Studio() {
   return (
     <div className="ps-app" onClick={() => setMenu(null)}>
       <header className="ps-top" onClick={(e) => e.stopPropagation()}>
-        <div className="ps-brand"><img src={BASE + "favicon.svg"} alt="" /><span>phyloScope</span><em>2.0</em></div>
+        <div className="ps-brand"><img src={BASE + "favicon.svg"} alt="" /><span>phyloScope</span><em>2.0</em><small className="ps-build" title="Version of the code that is running">build {BUILD}</small></div>
         <div className="ps-toolbar">
           <Menu label="Tree" open={menu === "tree"} onToggle={() => setMenu(menu === "tree" ? null : "tree")}>
             <button onClick={() => { setMenu(null); pickFile(".nwk,.tre,.tree,.nex,.nexus,.nxs,.txt", loadTreeText); }}>Open tree file…</button>
