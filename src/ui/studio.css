@@ -27,7 +27,7 @@
 .ps-menu-pop button:hover { background: var(--ps-accent-soft); }
 .ps-menu-pop hr { border: none; border-top: 1px solid var(--ps-line); margin: 4px 0; }
 
-.ps-main { flex: 1; display: grid; grid-template-columns: 330px 1fr 270px; min-height: 0; }
+.ps-main { flex: 1; display: grid; grid-template-columns: 350px 1fr 270px; min-height: 0; }
 .ps-left, .ps-right { background: var(--ps-panel); overflow: auto; }
 .ps-left { border-right: 1px solid var(--ps-line); display: flex; flex-direction: column; }
 .ps-right { border-left: 1px solid var(--ps-line); padding: 14px; }
@@ -57,11 +57,11 @@
 .ps-ok { color: var(--ps-accent); font-size: 12.5px; }
 .ps-field-block { padding: 4px 0; }
 .ps-checklist { display: grid; gap: 2px; padding: 4px 0 2px 2px; font-size: 12.5px; }
-.ps-thr { display: flex; align-items: center; gap: 4px; margin: 3px 0; }
+.ps-thr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 3px 0 6px; }
 .ps-thr .ps-input { max-width: 92px; }
 .ps-node-pick { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; max-width: 180px; text-align: right; }
 
-.ps-layout-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0 8px; }
+.ps-layout-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 4px 0 8px; }
 .ps-layout-grid button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; border: 1px solid var(--ps-line); background: #fff; border-radius: 6px; font: inherit; font-size: 11px; cursor: pointer; color: var(--ps-dim); }
 .ps-layout-grid button.on { border-color: var(--ps-accent); background: var(--ps-accent-soft); color: var(--ps-ink); }
 .ps-licon { width: 24px; height: 24px; }
@@ -131,3 +131,7 @@
 .ps-examples { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 18px; }
 .ps-examples button { text-align: left; font: inherit; padding: 9px 11px; border: 1px solid var(--ps-line); background: #fafaf8; border-radius: 7px; cursor: pointer; }
 .ps-examples button:hover { border-color: var(--ps-accent); background: var(--ps-accent-soft); }
+.ps-num-wrap { display: inline-flex; align-items: center; gap: 6px; }
+.ps-slider { width: 96px; accent-color: var(--ps-accent); margin: 0; }
+.ps-slider.auto { opacity: 0.35; }
+.ps-num-wrap .ps-num { width: 54px; text-align: right; font-variant-numeric: tabular-nums; }

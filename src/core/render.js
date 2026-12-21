@@ -611,15 +611,27 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
     switch (type) {
       case "slanted": return "M" + pt(P(up, pp)) + "L" + pt(P(uc, pc));
       case "roundrect": {
+        // corner radius as a fraction of the shorter leg of the elbow, so the control is visible at every scale
         if (Math.abs(pc - pp) < 1e-9) return "M" + pt(P(up, pp)) + "L" + pt(P(uc, pc));
-        const rr = Math.min(lay.cornerRadius || 4, Math.abs(uc - up), Math.abs(pc - pp) * cs.ky);
+        const f = Math.max(0, Math.min(1, lay.rounding ?? 0.5));
+        const rr = f * Math.min(Math.abs(uc - up), Math.abs(pc - pp) * cs.ky);
+        if (rr < 0.05) return "M" + pt(P(up, pp)) + "L" + pt(P(up, pc)) + "L" + pt(P(uc, pc));
         const sgn = pc > pp ? 1 : -1;
         const pMid = pc - sgn * rr / cs.ky;
-        return "M" + pt(P(up, pp)) + "L" + pt(P(up, pMid)) + "Q" + pt(P(up, pc)) + " " + pt(P(up + rr, pc)) + "L" + pt(P(uc, pc));
+        const k = 0.5523; // circular arc as a cubic
+        return "M" + pt(P(up, pp)) + "L" + pt(P(up, pMid)) + "C" + pt(P(up, pMid + sgn * k * rr / cs.ky)) + " " + pt(P(up + (1 - k) * rr, pc)) + " " + pt(P(up + rr, pc)) + "L" + pt(P(uc, pc));
       }
       case "ellipse": {
-        const a = P(up, pp), b = P(uc, pc), c1 = P(up, pc);
-        return "M" + pt(a) + "Q" + pt(c1) + " " + pt(b);
+        // quarter ellipse: leaves the parent along the tip axis and meets the child along the depth axis
+        const k = 0.5523;
+        return "M" + pt(P(up, pp)) + "C" + pt(P(up, pp + k * (pc - pp))) + " " + pt(P(uc - k * (uc - up), pc)) + " " + pt(P(uc, pc));
+      }
+      case "curved": {
+        // S-shaped curve out of the parent node, then straight on to the child
+        const dv = Math.abs(pc - pp) * cs.ky;
+        const len = Math.min(Math.abs(uc - up), Math.max(4, dv * (lay.curveLength ?? 1)));
+        const um = up + len / 2, ue = up + len;
+        return "M" + pt(P(up, pp)) + "C" + pt(P(um, pp)) + " " + pt(P(um, pc)) + " " + pt(P(ue, pc)) + (ue < uc - 1e-6 ? "L" + pt(P(uc, pc)) : "");
       }
       default: // rectangular / circular / fan
         return "M" + pt(P(up, pp)) + arcTo(up, pp, pc) + "L" + pt(P(uc, pc));
@@ -630,7 +642,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
     const up = U(parentInfo.depth), uc = U(info.depth);
     const pp = parentInfo.pos, pc = info.pos;
     const out = [];
-    const connector = cs.kind === "free" ? null : (type === "slanted" || type === "ellipse") ? null : "M" + pt(P(up, pp)) + arcTo(up, pp, pc);
+    const connector = cs.kind === "free" ? null : (type === "slanted" || type === "ellipse" || type === "curved") ? null : "M" + pt(P(up, pp)) + arcTo(up, pp, pc);
     const isLogScale = !discrete && branchASR?.scale?.log && c0 > 0 && c1 > 0;
     const colorAt = (t) => discrete ? (t < 0.5 ? c0 : c1) : scaleFn(isLogScale ? c0 * Math.pow(c1 / c0, t) : c0 + (c1 - c0) * t);
     if (connector) out.push(el("path", { d: connector, ...baseStroke, stroke: discrete ? c0 : scaleFn(c0) }));

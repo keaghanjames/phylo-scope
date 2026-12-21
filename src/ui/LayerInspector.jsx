@@ -71,7 +71,7 @@ function Field({ f, value, set, ctx, layer }) {
           <div className="ps-row-label">{f.label} <span className="ps-dim">(support ≥ min)</span></div>
           {(value || []).map((t, i) => (
             <div className="ps-thr" key={i}>
-              <Num value={t.min} step={0.05} onChange={(v) => set(value.map((x, j) => (j === i ? { ...x, min: v ?? 0 } : x)))} />
+              <Num value={t.min} step={0.01} min={0} max={1} onChange={(v) => set(value.map((x, j) => (j === i ? { ...x, min: v ?? 0 } : x)))} />
               <Color value={t.fill} onChange={(v) => set(value.map((x, j) => (j === i ? { ...x, fill: v } : x)))} />
               <Text value={t.label} onChange={(v) => set(value.map((x, j) => (j === i ? { ...x, label: v } : x)))} />
               <button type="button" className="ps-mini" onClick={() => set(value.filter((_, j) => j !== i))}>✕</button>

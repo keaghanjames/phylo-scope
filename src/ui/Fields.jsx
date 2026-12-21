@@ -9,18 +9,33 @@ export function Row({ label, children, hint }) {
   );
 }
 
-export function Num({ value, onChange, step = 1, min, max, placeholder }) {
+// Numeric control: a slider for quick changes plus a box to type an exact value.
+// Typed values may go beyond the slider's range; the slider then stretches to include them.
+export function Num({ value, onChange, step = 1, min = 0, max = 100, placeholder, slider = true }) {
   const [draft, setDraft] = useState(null);
-  const shown = draft ?? (value == null ? "" : String(value));
+  const decimals = String(step).includes(".") ? String(step).split(".")[1].length : 0;
+  const tidy = (v) => String(+Number(v).toFixed(Math.max(decimals, 2)));
+  const shown = draft ?? (value == null ? "" : tidy(value));
+  const lo = value != null ? Math.min(min, value) : min;
+  const hi = value != null ? Math.max(max, value) : max;
   return (
-    <input className="ps-input ps-num" type="number" step={step} min={min} max={max} placeholder={placeholder}
-      value={shown}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        if (e.target.value === "") onChange(null);
-        else if (!isNaN(Number(e.target.value))) onChange(Number(e.target.value));
-      }}
-      onBlur={() => setDraft(null)} />
+    <span className="ps-num-wrap">
+      {slider && (
+        <input type="range" className={"ps-slider" + (value == null ? " auto" : "")} min={lo} max={hi} step={step}
+          value={value ?? lo} title={value == null && placeholder ? placeholder : undefined}
+          onChange={(e) => { setDraft(null); onChange(Number(e.target.value)); }} />
+      )}
+      <input className="ps-input ps-num" type="text" inputMode="decimal" placeholder={placeholder}
+        value={shown}
+        onChange={(e) => {
+          const t = e.target.value;
+          setDraft(t);
+          if (t.trim() === "") onChange(null);
+          else if (!isNaN(Number(t))) onChange(Number(t));
+        }}
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+        onBlur={() => setDraft(null)} />
+    </span>
   );
 }
 

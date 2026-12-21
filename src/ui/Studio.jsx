@@ -398,33 +398,34 @@ function FigurePanel({ spec, setSpec, ctx }) {
   return (
     <div>
       <Section title="Page">
-        <Row label="Width (mm)" hint="85 mm ≈ single column, 180 mm ≈ double column"><Num value={spec.page.widthMM} onChange={(v) => set("page.widthMM", v || 180)} step={5} /></Row>
+        <Row label="Width (mm)" hint="85 mm ≈ single column, 180 mm ≈ double column"><Num value={spec.page.widthMM} onChange={(v) => set("page.widthMM", v || 180)} step={1} min={40} max={260} /></Row>
         <div className="ps-presets">{[[85, "1 col"], [120, "1.5 col"], [180, "2 col"]].map(([w, l]) => <button key={w} className="ps-mini" onClick={() => set("page.widthMM", w)}>{l}</button>)}</div>
-        <Row label="Height (mm)"><Num value={spec.page.heightMM} onChange={(v) => set("page.heightMM", v)} placeholder="auto" step={5} /></Row>
-        <Row label="Margin (pt)"><Num value={spec.page.margin} onChange={(v) => set("page.margin", v ?? 0)} /></Row>
+        <Row label="Height (mm)"><Num value={spec.page.heightMM} onChange={(v) => set("page.heightMM", v)} placeholder="auto" step={1} min={30} max={300} /></Row>
+        <Row label="Margin (pt)"><Num value={spec.page.margin} onChange={(v) => set("page.margin", v ?? 0)} min={0} max={40} step={0.5} /></Row>
         <Row label="Background"><Color value={spec.page.background} onChange={(v) => set("page.background", v)} allowNone /></Row>
         <Row label="Font"><Select value={spec.font.family} onChange={(v) => set("font.family", v)} options={["Helvetica", "Times", "Courier"]} /></Row>
-        <Row label="Base font size (pt)"><Num value={spec.font.size} onChange={(v) => set("font.size", v || 7)} step={0.5} /></Row>
+        <Row label="Base font size (pt)"><Num value={spec.font.size} onChange={(v) => set("font.size", v || 7)} step={0.5} min={4} max={14} /></Row>
       </Section>
       <Section title="Layout">
         <div className="ps-layout-grid">
-          {[["rectangular", "Rectangular"], ["roundrect", "Rounded"], ["slanted", "Slanted"], ["ellipse", "Curved"], ["circular", "Circular"], ["fan", "Fan"], ["unrooted", "Unrooted"], ["daylight", "Daylight"]].map(([k, l]) => (
+          {[["rectangular", "Rectangular"], ["roundrect", "Rounded"], ["slanted", "Slanted"], ["curved", "Curved"], ["ellipse", "Elliptic"], ["circular", "Circular"], ["fan", "Fan"], ["unrooted", "Unrooted"], ["daylight", "Daylight"]].map(([k, l]) => (
             <button key={k} className={lay.type === k ? "on" : ""} onClick={() => set("layout.type", k)}><LayoutIcon type={k} />{l}</button>
           ))}
         </div>
         {!polar && !unrooted && <Row label="Root on the"><Select value={lay.direction} onChange={(v) => set("layout.direction", v)} options={[["right", "Left (tips right)"], ["left", "Right (tips left)"], ["down", "Top (tips down)"], ["up", "Bottom (tips up)"]]} /></Row>}
         <Row label="Branch lengths"><Select value={lay.branchLengths} onChange={(v) => set("layout.branchLengths", v)} options={[["lengths", "Use branch lengths"], ["cladogram", "Cladogram (tips aligned)"]]} /></Row>
-        {lay.type === "fan" && <Row label="Opening (°)"><Num value={lay.openAngle} onChange={(v) => set("layout.openAngle", v ?? 0)} step={5} min={0} max={340} /></Row>}
-        {polar && <Row label="Rotation (°)"><Num value={lay.rotation} onChange={(v) => set("layout.rotation", v ?? 0)} step={5} /></Row>}
-        {polar && <Row label="Empty centre (0–0.8)"><Num value={lay.innerRadius} onChange={(v) => set("layout.innerRadius", Math.max(0, Math.min(0.8, v ?? 0)))} step={0.05} /></Row>}
-        {lay.type === "roundrect" && <Row label="Corner radius (pt)"><Num value={lay.cornerRadius} onChange={(v) => set("layout.cornerRadius", v ?? 0)} /></Row>}
-        {lay.type === "daylight" && <Row label="Daylight passes"><Num value={lay.daylight} onChange={(v) => set("layout.daylight", v ?? 0)} /></Row>}
-        {!polar && !unrooted && <Row label="Tip spacing (pt)"><Num value={lay.tipSpacing} onChange={(v) => set("layout.tipSpacing", v)} placeholder="auto" step={0.5} /></Row>}
+        {lay.type === "fan" && <Row label="Opening (°)"><Num value={lay.openAngle} onChange={(v) => set("layout.openAngle", v ?? 0)} step={1} min={0} max={340} /></Row>}
+        {polar && <Row label="Rotation (°)"><Num value={lay.rotation} onChange={(v) => set("layout.rotation", v ?? 0)} step={1} min={-180} max={180} /></Row>}
+        {polar && <Row label="Empty centre (0–0.8)"><Num value={lay.innerRadius} onChange={(v) => set("layout.innerRadius", Math.max(0, Math.min(0.8, v ?? 0)))} step={0.01} min={0} max={0.8} /></Row>}
+        {lay.type === "roundrect" && <Row label="Corner rounding (0–1)" hint="0 = square corners, 1 = each corner as round as its branch allows"><Num value={lay.rounding ?? 0.5} onChange={(v) => set("layout.rounding", Math.max(0, Math.min(1, v ?? 0)))} step={0.01} min={0} max={1} /></Row>}
+        {lay.type === "curved" && <Row label="Curve length" hint="How far along each branch the curve runs, relative to the gap between parent and child"><Num value={lay.curveLength ?? 1} onChange={(v) => set("layout.curveLength", Math.max(0.1, v ?? 1))} step={0.05} min={0.2} max={4} /></Row>}
+        {lay.type === "daylight" && <Row label="Daylight passes"><Num value={lay.daylight} onChange={(v) => set("layout.daylight", v ?? 0)} min={0} max={10} step={1} /></Row>}
+        {!polar && !unrooted && <Row label="Tip spacing (pt)"><Num value={lay.tipSpacing} onChange={(v) => set("layout.tipSpacing", v)} placeholder="auto" step={0.25} min={1} max={30} /></Row>}
         <Row label="Draw root edge"><Bool value={lay.rootEdge} onChange={(v) => set("layout.rootEdge", v)} /></Row>
-        <Row label="Collapsed clade size (tips)"><Num value={lay.collapseSlots} onChange={(v) => set("layout.collapseSlots", v || 2)} step={0.5} /></Row>
+        <Row label="Collapsed clade size (tips)"><Num value={lay.collapseSlots} onChange={(v) => set("layout.collapseSlots", v || 2)} step={0.5} min={1} max={10} /></Row>
       </Section>
       <Section title="Branches">
-        <Row label="Width (pt)"><Num value={br.width} onChange={(v) => set("branches.width", v ?? 0.5)} step={0.1} /></Row>
+        <Row label="Width (pt)"><Num value={br.width} onChange={(v) => set("branches.width", v ?? 0.5)} step={0.05} min={0.1} max={4} /></Row>
         <Row label="Colour"><Color value={br.color} onChange={(v) => set("branches.color", v)} /></Row>
         <Row label="Line ends"><Select value={br.lineCap} onChange={(v) => set("branches.lineCap", v)} options={["butt", "round", "square"]} /></Row>
         <Row label="Colour branches by"><Select value={br.colorMode} onChange={(v) => set("branches.colorMode", v)} options={[["single", "Nothing (single colour)"], ["asr", "Reconstructed trait"], ["annotation", "Node annotation"]]} /></Row>
@@ -432,14 +433,14 @@ function FigurePanel({ spec, setSpec, ctx }) {
         {br.colorMode === "asr" && ctx.columns.find((c) => c.name === br.colorColumn)?.type === "discrete" && <Row label="Discrete style"><Select value={br.discreteStyle} onChange={(v) => set("branches.discreteStyle", v)} options={[["child", "State at descendant node"], ["split", "Change at branch midpoint"]]} /></Row>}
         {br.colorMode === "annotation" && <Row label="Annotation"><Select value={br.colorAnnotation} onChange={(v) => set("branches.colorAnnotation", v)} options={[["", "—"], ...ctx.annotationKeys.map((k) => [k, k])]} /></Row>}
         <Row label="Dash low-support branches"><Bool value={br.lowSupport.enabled} onChange={(v) => set("branches.lowSupport.enabled", v)} /></Row>
-        {br.lowSupport.enabled && <Row label="Support below"><Num value={br.lowSupport.threshold} onChange={(v) => set("branches.lowSupport.threshold", v ?? 0.7)} step={0.05} /></Row>}
+        {br.lowSupport.enabled && <Row label="Support below"><Num value={br.lowSupport.threshold} onChange={(v) => set("branches.lowSupport.threshold", v ?? 0.7)} step={0.01} min={0} max={1} /></Row>}
         {br.lowSupport.enabled && <Row label="Support from"><Select value={br.lowSupport.key} onChange={(v) => set("branches.lowSupport.key", v)} options={[["auto", "Automatic"], ["label", "Internal node labels"], ...ctx.annotationKeys.map((k) => [k, k])]} /></Row>}
         {br.colorMode === "asr" && <p className="ps-note">Ancestral states are estimated in the browser: maximum likelihood under Brownian motion for numeric traits, and marginal probabilities under an equal-rates Mk model for categories.</p>}
       </Section>
       <Section title="Legend">
         <Row label="Show legends"><Bool value={spec.legend.show} onChange={(v) => set("legend.show", v)} /></Row>
         <Row label="Position"><Select value={spec.legend.position} onChange={(v) => set("legend.position", v)} options={[["right", "Right"], ["bottom", "Bottom"]]} /></Row>
-        <Row label="Font size (pt)"><Num value={spec.legend.fontSize} onChange={(v) => set("legend.fontSize", v)} placeholder="figure default" step={0.5} /></Row>
+        <Row label="Font size (pt)"><Num value={spec.legend.fontSize} onChange={(v) => set("legend.fontSize", v)} placeholder="figure default" step={0.5} min={4} max={14} /></Row>
       </Section>
     </div>
   );
@@ -450,7 +451,8 @@ function LayoutIcon({ type }) {
     rectangular: "M2 12H6M6 5V19M6 5H20M6 19H14M14 15V23M14 15H22M14 23H22",
     roundrect: "M2 12H4Q6 12 6 10V7Q6 5 8 5H20M6 14V17Q6 19 8 19H14M14 17V21Q14 23 16 23H22M14 17Q14 15 16 15H22",
     slanted: "M2 12L20 5M2 12L14 19L22 15M14 19L22 23",
-    ellipse: "M2 12Q2 5 20 5M2 12Q2 19 14 19Q14 15 22 15M14 19Q14 23 22 23",
+    curved: "M2 12C8 12 6 5 12 5H20M2 12C8 12 6 19 12 19C15 19 13 15 16 15H22M12 19C15 19 13 23 16 23H22",
+    ellipse: "M2 12C2 8 9 5 20 5M2 12C2 16 7 19 14 19M14 19C14 17 17 15 22 15M14 19C14 21 17 23 22 23",
     circular: "M12 13A6 6 0 1 1 11.9 13M12 13L12 3M12 13L20 18M12 13L4 18",
     fan: "M4 20L12 10L20 20M12 10L12 2",
     unrooted: "M12 12L4 5M12 12L20 5M12 12L12 22M12 12L18 17",
@@ -585,6 +587,11 @@ function LevelLabel({ value, label, onCommit }) {
 function ColumnCard({ col, table, sc, setScale, setType, rename }) {
   const vals = table.rows.map((r) => r[col.name]);
   const scale = makeColorScale(vals, col.type, sc);
+  // slider range for the colour-scale limits: the data range with some room either side
+  const nums = vals.filter((v) => v != null && !isNaN(v)).map(Number);
+  const dmin = nums.length ? Math.min(...nums) : 0, dmax = nums.length ? Math.max(...nums) : 1;
+  const span = (dmax - dmin) || 1;
+  const dataRange = { min: +(dmin - span / 2).toPrecision(3), max: +(dmax + span / 2).toPrecision(3), step: +Math.pow(10, Math.floor(Math.log10(span)) - 2).toPrecision(1) };
   return (
     <Section title={col.name} open={false} right={<span className="ps-dim">{col.type === "continuous" ? "numeric" : `${scale.levels.length} categories`}</span>}>
       <ColumnName key={col.name} name={col.name} rename={rename} />
@@ -595,8 +602,8 @@ function ColumnCard({ col, table, sc, setScale, setType, rename }) {
           <div className="ps-ramp" style={{ background: `linear-gradient(to right, ${[0, 0.25, 0.5, 0.75, 1].map((x) => SEQUENTIAL[sc.palette || "viridis"](sc.reverse ? 1 - x : x)).join(",")})` }} />
           <Row label="Reverse"><Bool value={sc.reverse} onChange={(v) => setScale({ reverse: v })} /></Row>
           <Row label="Log scale" hint="Colours and ancestral states use log10 values"><Bool value={sc.log} onChange={(v) => setScale({ log: v })} /></Row>
-          <Row label="Min"><Num value={sc.min} onChange={(v) => setScale({ min: v })} placeholder={String(scale.min)} /></Row>
-          <Row label="Max"><Num value={sc.max} onChange={(v) => setScale({ max: v })} placeholder={String(scale.max)} /></Row>
+          <Row label="Min"><Num value={sc.min} onChange={(v) => setScale({ min: v })} placeholder={String(+Number(dmin).toPrecision(4))} {...dataRange} /></Row>
+          <Row label="Max"><Num value={sc.max} onChange={(v) => setScale({ max: v })} placeholder={String(+Number(dmax).toPrecision(4))} {...dataRange} /></Row>
         </>
       ) : (
         <>
@@ -659,7 +666,7 @@ function NodePanel({ node, doc, spec, setSpec, addLayer, treeEdit, guessName, se
           <button className="ps-btn" onClick={() => treeEdit((t) => rotate(t, node.id))}>Rotate (swap children)</button>
           <button className="ps-btn" onClick={() => treeEdit((t) => reroot(t, node.id, 0.5), false)}>Reroot on this branch</button>
           <button className="ps-btn" onClick={() => treeEdit((t) => extract(t, node.id), false)}>Keep only this clade</button>
-          <Row label="Scale clade spacing" hint="Make this clade take more or less vertical space"><Num value={scale} step={0.25} min={0.1} onChange={(v) => setSpec((s) => ({ ...s, scaled: { ...s.scaled, [node.id]: v || 1 } }), "scale:" + node.id)} /></Row>
+          <Row label="Scale clade spacing" hint="Make this clade take more or less vertical space"><Num value={scale} step={0.05} min={0.1} max={5} onChange={(v) => setSpec((s) => ({ ...s, scaled: { ...s.scaled, [node.id]: v || 1 } }), "scale:" + node.id)} /></Row>
         </div>
       )}
       <button className="ps-link" onClick={() => setSelected(null)}>Clear selection</button>

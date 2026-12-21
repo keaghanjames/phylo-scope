@@ -173,7 +173,7 @@ test("every layer type renders in every layout", () => {
   const table = parseDelimited(readFileSync("public/examples/simulated_48taxa_traits.csv", "utf8"));
   const T = tipNames(tree);
   const clade = mrcaByNames(tree, T.slice(0, 5));
-  for (const type of ["rectangular", "slanted", "roundrect", "ellipse", "circular", "fan", "unrooted", "daylight"]) {
+  for (const type of ["rectangular", "slanted", "roundrect", "curved", "ellipse", "circular", "fan", "unrooted", "daylight"]) {
     for (const dir of ["right", "left", "down", "up"]) {
       if (dir !== "right" && /circular|fan|unrooted|daylight/.test(type)) continue;
       const s = defaultSpec();

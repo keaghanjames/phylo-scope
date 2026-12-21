@@ -68,11 +68,23 @@ console.log("ok rotate/reroot");
 
 // figure tab: switch layouts
 await click(btn("Figure"));
-for (const name of ["Circular", "Fan", "Slanted", "Unrooted", "Daylight", "Rounded", "Curved", "Rectangular"]) {
+for (const name of ["Circular", "Fan", "Slanted", "Unrooted", "Daylight", "Rounded", "Curved", "Elliptic", "Rectangular"]) {
   await click($$(".ps-layout-grid button").find((b) => b.textContent.includes(name)));
   assert.ok($(".ps-page svg") && !$(".ps-error"), "renders layout " + name);
 }
 console.log("ok layouts");
+// numeric controls are a slider plus a text box (no spinner arrows)
+assert.equal($$('input[type="number"]').length, 0, "no spinner inputs");
+const widthRow = $$(".ps-row").find((r) => r.textContent.startsWith("Width (pt)"));
+const range = widthRow.querySelector('input[type="range"]');
+assert.ok(range && widthRow.querySelector('input[type="text"]'), "slider and box");
+await act(async () => {
+  const setter = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set;
+  setter.call(range, "2"); range.dispatchEvent(new w.Event("input", { bubbles: true }));
+});
+assert.ok($(".ps-svg").innerHTML.includes('stroke-width="2"'), "slider changes branch width");
+assert.equal(widthRow.querySelector('input[type="text"]').value, "2", "box follows the slider");
+console.log("ok sliders");
 
 // layers tab: add each layer type
 await click(btn("Layers"));
