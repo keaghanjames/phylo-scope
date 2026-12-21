@@ -274,6 +274,7 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
   const tipLayer = layers.find((l) => l.type === "tipLabels");
   const tipFont = tipLayer?.fontSize || fontSize;
   let firstTrack = true;
+  let trk = 0;
   const labelsEndPt = (g.labelsEndU ?? treeSpanPt) - treeSpanPt; // points from the deepest tip to the end of the labels
   const silCode = [];
 
@@ -371,8 +372,11 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
           hcols.forEach((c, i) => {
             const off = i === 0 ? gapToFirst + l.offset : l.gap;
             newFill();
+            const k = "trk" + (++trk);
             w("", `# heatmap column: ${c}`,
-              `p <- p + geom_fruit(data = dat, geom = geom_tile, mapping = aes(y = label, x = ${rs(c)}, fill = ${bt(c)}),`,
+              "# (each track gets its own copy of the column: ggtreeExtra won't reuse names already joined to the tree)",
+              `${k} <- data.frame(label = dat$label, ${k}_col = ${rs(c)}, ${k}_val = ${sv(c)})`,
+              `p <- p + geom_fruit(data = ${k}, geom = geom_tile, mapping = aes(y = label, x = ${k}_col, fill = ${k}_val),`,
               `  pwidth = ${rel(l.cellWidth)}, offset = ${rel(off)}${l.border !== "none" ? `, colour = ${rs(hex(l.border))}` : ""}${l.colnames ? `,\n  axis.params = list(axis = "x", text.angle = ${num(l.colnameAngle, 3)}, text.size = pt(${fs(fontSize)}), hjust = 1, vjust = 0.5)` : ""})`,
               `p <- p + ${scaleLine("fill", c)}`);
           });
@@ -385,8 +389,11 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
             ? `${mapped ? "" : `fill = ${rs(hex(l.fill))}, `}width = ${num(l.barHeight, 3)}, orientation = "y"`
             : `${mapped ? "shape = 21, " : `colour = ${rs(hex(l.fill))}, `}size = pt(${fs(l.size)})`;
           const ax = l.axis ? `axis.params = list(axis = "x", text.size = pt(${fs(fontSize * 0.85)}), nbreak = 3${l.title ? `, title = ${rs(c)}, title.size = pt(${fs(fontSize)}), title.height = 0.02` : ""}), grid.params = list()` : "";
+          const k = "trk" + (++trk);
           w("", `# ${l.type === "bars" ? "bar chart" : "dot plot"}: ${c}`,
-            `p <- p + geom_fruit(data = dat, geom = ${geom}, mapping = aes(y = label, x = ${bt(c)}${mapped ? `, fill = ${bt(l.colorBy)}` : ""}),`,
+            "# (the track gets its own copy of the column: ggtreeExtra won't reuse names already joined to the tree)",
+            `${k} <- data.frame(label = dat$label, ${k}_val = ${sv(c)}${mapped ? `, ${k}_fill = ${sv(l.colorBy)}` : ""})`,
+            `p <- p + geom_fruit(data = ${k}, geom = ${geom}, mapping = aes(y = label, x = ${k}_val${mapped ? `, fill = ${k}_fill` : ""}),`,
             `  pwidth = ${rel(l.width)}, offset = ${rel(gapToFirst + l.offset)}, ${style}${ax ? ",\n  " + ax : ""})`);
           if (mapped) w(`p <- p + ${scaleLine("fill", l.colorBy)}`);
           if (l.type === "dots" && l.stem) notes.push("Dot plot stems aren't drawn by the script.");
