@@ -586,6 +586,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
   function labelEndU(t) { return labelStartU(t) + (tipW.get(t.node.id) || 0); }
   const labelsEndU = tipLayer ? Math.max(...geo.tips.map(labelEndU)) : U(maxDepth);
   let trackCursor = labelsEndU;
+  const rinfo = { labelsEndU, tracks: {}, clades: {} }; // positions kept for the R code export
   function trackEndU() { return labelsEndU + tracksW; }
 
   // HPD bars
@@ -916,6 +917,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
     const l = t.layer;
     const u0 = trackCursor + t.offset;
     trackCursor = u0 + t.width;
+    rinfo.tracks[l.id] = { u0, width: t.width };
     const els = [];
     if (l.type === "heatmap") {
       t.cols.forEach((col, ci) => {
@@ -1017,6 +1019,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
         const tipsIn = geo.tips.filter((t) => t.span[0] >= c.span[0] - 1e-9 && t.span[1] <= c.span[1] + 1e-9);
         uBar = Math.max(...tipsIn.map((t) => (tipLayer ? labelEndU(t) : tipDepthU(t)))) + l.offset;
       }
+      rinfo.clades[l.id] = uBar;
       const pad = 0.15;
       const pa = c.span[0] + pad, pb = c.span[1] - pad;
       const children = [];
@@ -1250,6 +1253,12 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
     scene, width: W, height: H, nodeMeta, silhouettes: silMeta,
     stats: { tips: geo.tips.length, matched: join.matched, total: join.total, unmatched: join.unmatched },
     asr: { branch: branchASR },
+    // geometry summary for the R code export (page points <-> tree units)
+    geom: {
+      kind: cs.kind, dir: cs.dir, kx: cs.kx, ky: cs.ky, x0: cs.x0, y0: cs.y0, uSpan: cs.uSpan, cx: cs.cx, cy: cs.cy, r0: cs.r0, start: cs.start, span: cs.span,
+      maxDepth, nSlots, rootEdgeUnits, preRoot, tipFont, hpdKey, ...rinfo,
+      tips: geo.tips.map((t) => ({ id: t.node.id, name: t.node.name, pos: t.pos, collapsed: t.collapsed })),
+    },
   };
 }
 

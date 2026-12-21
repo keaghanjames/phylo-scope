@@ -35,6 +35,9 @@ uploaded: trees and data stay in your browser.
 - **Figures at journal size:** set the width in mm (85 / 120 / 180 presets) and fonts in points.
 - **Exports:** SVG and PDF that keep live text in standard fonts (Helvetica / Times / Courier), named
   groups per layer, no rasterised parts; PNG at 300 or 600 dpi; the edited tree as Newick; the edited data as CSV.
+- **R code:** Export → R code (ggtree) writes a self-contained script that redraws the figure with ggtree,
+  ggtreeExtra, ggnewscale, deeptime, phytools and rphylopic, with the tree and data embedded. Ancestral states
+  are recomputed in R (phytools `fastAnc` and `fitMk`/`ancr`), and match phyloScope's own values.
 - **Projects:** undo/redo, autosave in the browser, and `.phyloscope.json` project files that store the tree,
   data and every layer.
 

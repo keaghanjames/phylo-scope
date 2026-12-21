@@ -130,6 +130,10 @@ await click(btn("Export ▾"));
 await click($$(".ps-menu-pop button").find((b) => b.textContent.startsWith("SVG")));
 assert.ok(downloads.some((d) => typeof d === "string" && d.endsWith(".svg")), "svg downloaded");
 console.log("ok export svg");
+await click(btn("Export ▾"));
+await click($$(".ps-menu-pop button").find((b) => b.textContent.startsWith("R code")));
+assert.ok(downloads.some((d) => typeof d === "string" && d.endsWith("-ggtree.R")), "R script downloaded");
+console.log("ok export R code");
 
 // all examples
 for (let i = 0; i < 7; i++) {

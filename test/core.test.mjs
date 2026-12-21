@@ -289,3 +289,52 @@ test("silhouettes render as vector groups, free or attached, and survive PDF exp
     assert.ok(!/\/Subtype \/Image/.test(raw), type + ": PDF has no images");
   }
 });
+
+test("R code export: a ggtree script for every example and every layer, which parses in R where R is installed", async () => {
+  const { figureToR } = await import("../src/core/rcode.js");
+  const { spawnSync } = await import("node:child_process");
+  const { writeFileSync, mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const hasR = spawnSync("Rscript", ["--version"]).status === 0;
+  const dir = mkdtempSync(tmpdir() + "/rcode-");
+  const scripts = [];
+  for (const ex of EXAMPLES) {
+    const tree = assignIds(ladderize(assignIds(parseTreeText(readFileSync("public/examples/" + ex.tree, "utf8"))[0].tree)));
+    const table = ex.data ? parseDelimited(readFileSync("public/examples/" + ex.data, "utf8")) : null;
+    const spec = presetSpec(ex.id, tree);
+    const fig = renderFigure({ tree, table, spec });
+    const r = figureToR({ tree, table, spec, fig, name: ex.id });
+    assert.ok(/p <- ggtree\(tree/.test(r), ex.id + " draws with ggtree");
+    assert.ok(!/NaN|undefined|\[object/.test(r), ex.id + " has no NaN/undefined");
+    scripts.push([ex.id, r]);
+  }
+  const byId = Object.fromEntries(scripts);
+  assert.match(byId.timetree, /geom_fruit\(/); assert.match(byId.timetree, /coord_geo\(/); assert.match(byId.timetree, /geom_cladelab\(/);
+  assert.match(byId.fan, /layout = "fan"/); assert.match(byId.fan, /fastAnc\(/);
+  assert.match(byId.asr, /fitMk\(/); assert.match(byId.asr, /nodepie\(/);
+  assert.match(byId.beast, /read\.beast\(/); assert.match(byId.beast, /geom_range\(/);
+  // every layer type in every layout
+  const tree = assignIds(ladderize(assignIds(parseTreeText(readFileSync("public/examples/simulated_48taxa.tre", "utf8"))[0].tree)));
+  const table = parseDelimited(readFileSync("public/examples/simulated_48taxa_traits.csv", "utf8"));
+  const T = tipNames(tree);
+  const clade = mrcaByNames(tree, T.slice(0, 5));
+  for (const type of ["rectangular", "curved", "fan", "daylight"]) {
+    const s = defaultSpec();
+    s.layout.type = type;
+    s.layers = Object.keys(LAYER_TYPES).filter((k) => k !== "silhouette").map((k) => makeLayer(k, {
+      nodeId: clade, column: k === "pies" ? "habitat" : "body_mass_g", columns: ["habitat", "mean_temp_C"],
+      links: [{ from: T[0], to: T[10] }], colorBy: k === "tipPoints" ? "habitat" : null,
+    }));
+    const fig = renderFigure({ tree, table, spec: s });
+    const r = figureToR({ tree, table, spec: s, fig, name: "all-" + type });
+    assert.ok(!/NaN|undefined|\[object/.test(r), type + " script is clean");
+    scripts.push(["all-" + type, r]);
+  }
+  if (hasR) {
+    for (const [id, r] of scripts) {
+      const f = `${dir}/${id}.R`; writeFileSync(f, r);
+      const res = spawnSync("Rscript", ["-e", `invisible(parse("${f}"))`], { encoding: "utf8" });
+      assert.equal(res.status, 0, `${id}.R parses in R: ${res.stderr}`);
+    }
+  }
+});

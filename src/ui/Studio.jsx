@@ -6,6 +6,7 @@ import { assignIds, ladderize, rotate, reroot, midpointRoot, extract, dropTips, 
 import { renderFigure } from "../core/render.js";
 import { sceneToSVG } from "../core/svg.js";
 import { sceneToPDF } from "../core/pdf.js";
+import { figureToR } from "../core/rcode.js";
 import { defaultSpec, makeLayer, LAYER_TYPES, renameColumn } from "../core/spec.js";
 import { EXAMPLES, presetSpec } from "../core/presets.js";
 import { SEQUENTIAL, QUALITATIVE, makeColorScale } from "../core/scales.js";
@@ -187,6 +188,11 @@ export default function Studio() {
     };
     img.src = url;
   }
+  function exportR() {
+    const nm = base.replace(/[^A-Za-z0-9_-]+/g, "_") || "figure";
+    download(nm + "-ggtree.R", figureToR({ tree: doc.tree, table: doc.table, spec: doc.spec, fig, name: nm, build: BUILD }), "text/plain");
+    setMenu(null);
+  }
   function exportNewick() { download(base + ".nwk", toNewick(doc.tree), "text/plain"); setMenu(null); }
 
   // ------------------------------------------------------------ node actions
@@ -289,6 +295,8 @@ export default function Studio() {
             <hr />
             <button onClick={() => exportPNG(300)}>PNG 300 dpi</button>
             <button onClick={() => exportPNG(600)}>PNG 600 dpi</button>
+            <hr />
+            <button onClick={exportR}>R code (ggtree), to redraw this figure in R</button>
           </Menu>
         </div>
         <a className="ps-classic" href="?classic">classic viewer</a>

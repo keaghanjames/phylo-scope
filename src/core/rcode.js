@@ -1,0 +1,535 @@
+// Writes an R script that redraws the current figure with ggtree (plus ggtreeExtra, ggnewscale,
+// deeptime, phytools and rphylopic where the figure needs them). The script is self-contained:
+// the tree and the data are embedded, and positions set in points on the page are converted to
+// tree units at the figure's size.
+import * as d3 from "d3";
+import { walk, isTip, descendantTips, supportOf, clone } from "./tree.js";
+import { joinTipData } from "./render.js";
+import { makeColorScale, hex } from "./scales.js";
+
+const PT_PER_MM = 72 / 25.4;
+const rs = (s) => JSON.stringify(String(s ?? "")); // R double-quoted string
+const bt = (s) => "`" + String(s).replace(/`/g, "") + "`"; // R backtick name
+const num = (v, d = 4) => (v == null || !isFinite(v) ? "NA" : String(+Number(v).toPrecision(d)));
+const safe = (s) => String(s).replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^(\d)/, "x$1") || "x";
+const RAW = (s) => { // R raw string with a delimiter that can't clash
+  let dash = "---"; while (String(s).includes(")" + dash + '"')) dash += "-";
+  return `r"${dash}(${s})${dash}"`;
+};
+const SHAPES = { circle: 21, square: 22, diamond: 23, triangle: 24, "triangle-down": 25 };
+const FAMILY = { Helvetica: "sans", Times: "serif", Courier: "mono" };
+
+export function figureToR({ tree, table, spec, fig, name = "figure", build = "" }) {
+  const S = spec;
+  const g = fig.geom || {};
+  const layers = S.layers.filter((l) => l.visible);
+  const pkgs = new Set(["ggtree", "treeio", "ggplot2", "ape"]);
+  const notes = [];
+  const out = [];
+  const w = (...lines) => out.push(...lines);
+  const lay = S.layout;
+  const polar = lay.type === "circular" || lay.type === "fan";
+  const unrooted = lay.type === "unrooted" || lay.type === "daylight";
+  const fontSize = S.font.size;
+  const family = FAMILY[S.font.family] || "sans";
+
+  // ---------------------------------------------------------------- tree
+  // ggtree draws the first tip at the bottom, so children are written in reverse to keep the
+  // figure's top-to-bottom order.
+  const t2 = clone(tree);
+  let anySupport = false;
+  walk(t2, (n) => {
+    if (n.children?.length) n.children.reverse();
+    if (!isTip(n)) {
+      const s = supportOf(n, "auto");
+      if (s != null) { n.annotations = { ...(n.annotations || {}), support: s }; anySupport = true; }
+      if (n.name && !isNaN(Number(n.name))) n.name = "";
+    }
+  });
+  let hasAnn = false; walk(t2, (n) => { if (n.annotations && Object.keys(n.annotations).length) hasAnn = true; });
+  const nwk = writeNewick(t2, hasAnn);
+  const fullTips = []; walk(tree, (n) => { if (isTip(n)) fullTips.push(n.name); });
+  const N = fullTips.length;
+  const yOfTip = new Map(fullTips.map((nm, i) => [nm, N - i]));
+
+  // ---------------------------------------------------------------- data
+  const join = joinTipData(tree, table);
+  const colsUsed = new Set();
+  layers.forEach((l) => {
+    ["column", "colorBy", "labelColumn"].forEach((k) => { if (l[k]) colsUsed.add(l[k]); });
+    if (Array.isArray(l.columns)) l.columns.forEach((c) => colsUsed.add(c));
+  });
+  if (S.branches.colorMode === "asr" && S.branches.colorColumn) colsUsed.add(S.branches.colorColumn);
+  const colInfo = (c) => table?.columns.find((x) => x.name === c);
+  const cols = [...colsUsed].filter((c) => colInfo(c));
+  const scales = new Map();
+  cols.forEach((c) => {
+    const info = colInfo(c);
+    const sc = makeColorScale([...join.map.values()].map((r) => r[c]), info.type, S.scales[c] || {});
+    scales.set(c, sc);
+  });
+  const sv = (c) => "dat$" + bt(c);
+
+  // ---------------------------------------------------------------- geometry: page points -> tree units
+  const kx = g.kx || 1; // points per tree unit along the depth axis
+  const uPerPt = 1 / kx;
+  const treeSpanPt = (g.maxDepth || 1) * kx;
+  const rel = (pt) => num(pt / treeSpanPt, 3); // ggtreeExtra widths/offsets are fractions of the tree's depth
+  const tipsDisp = (g.tips || []).filter((t) => !t.collapsed && yOfTip.has(t.name));
+  const yAtPos = (pos) => { // ggtree y for a position along our tip axis
+    if (!tipsDisp.length) return N + 0.5 - pos;
+    let a = tipsDisp[0], b = tipsDisp[tipsDisp.length - 1];
+    for (let i = 0; i < tipsDisp.length - 1; i++) if (pos >= tipsDisp[i].pos && pos <= tipsDisp[i + 1].pos) { a = tipsDisp[i]; b = tipsDisp[i + 1]; break; }
+    const ya = yOfTip.get(a.name), yb = yOfTip.get(b.name);
+    return b.pos === a.pos ? ya : ya + (pos - a.pos) * (yb - ya) / (b.pos - a.pos);
+  };
+  function pageToData(x, y) {
+    if (g.kind === "cart") {
+      let u, v;
+      switch (g.dir) {
+        case "left": u = g.x0 + g.uSpan - x; v = y - g.y0; break;
+        case "down": u = y - g.y0; v = x - g.x0; break;
+        case "up": u = g.y0 + g.uSpan - y; v = x - g.x0; break;
+        default: u = x - g.x0; v = y - g.y0;
+      }
+      return [u / kx - (g.rootEdgeUnits || 0), yAtPos(v / g.ky)];
+    }
+    if (g.kind === "polar") {
+      const dx = x - g.cx, dy = g.cy - y;
+      const r = Math.hypot(dx, dy);
+      let th = Math.atan2(dy, dx);
+      while (th < g.start) th += 2 * Math.PI;
+      const pos = (th - g.start) / g.span * g.nSlots;
+      return [(r - g.r0) / kx, yAtPos(pos)];
+    }
+    return null;
+  }
+  const slotPt = g.kind === "polar" ? ((g.r0 || 0) + treeSpanPt) * Math.abs(g.span || 1) / (g.nSlots || 1) : (g.ky || 10);
+  const fs = (pt) => num(pt, 3);
+
+  // ---------------------------------------------------------------- header
+  w(`# ${name}: ggtree script written by phyloScope 2.0${build ? " (build " + build + ")" : ""}`,
+    "# It redraws the figure from phyloScope with ggtree. The tree and data are embedded below,",
+    "# so the script runs on its own. Positions set in points in phyloScope are converted to tree",
+    "# units at the figure's size (see `u`), so a figure at another size may need small nudges.",
+    "#");
+  const headerAt = out.length;
+
+  w("", "# ---- Tree ----------------------------------------------------------------");
+  if (hasAnn) {
+    w(`tree_text <- ${RAW("#NEXUS\nbegin trees;\n  tree figure = [&R] " + nwk + "\nend;")}`,
+      "tree_file <- tempfile(fileext = \".tre\")",
+      "writeLines(tree_text, tree_file)",
+      "tree <- read.beast(tree_file)   # keeps node annotations (support, HPD intervals, ...)",
+      "phy <- as.phylo(tree)");
+  } else {
+    w(`tree <- read.tree(text = ${RAW(nwk)})`, "phy <- tree");
+  }
+  w("node_of <- function(tips) if (length(tips) == 1) match(tips, phy$tip.label) else getMRCA(phy, tips)",
+    "",
+    "# Unit helpers: phyloScope works in points; ggplot2 sizes are in mm",
+    "pt <- function(x) x / .pt                 # text and point sizes",
+    "lw <- function(x) x / .pt * 96 / 72       # line widths",
+    `u <- ${num(uPerPt, 5)}   # tree units per point on the page at this figure size`);
+
+  if (cols.length) {
+    const rows = [...join.map.entries()].map(([tip, r]) => [tip, ...cols.map((c) => r[c])]);
+    const esc = (v) => (v == null || v === "" ? "NA" : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+    const csv = [["label", ...cols].map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
+    w("", "# ---- Data (one row per tip; the first column matches the tree's tip labels) ----",
+      `dat <- read.csv(text = ${RAW(csv)},`,
+      "  check.names = FALSE, na.strings = c(\"NA\", \"\"), stringsAsFactors = FALSE)");
+    cols.forEach((c) => {
+      const sc = scales.get(c);
+      if (sc.type === "discrete") {
+        const labs = sc.levels.map((l) => sc.labelOf(l));
+        const renamed = labs.some((l, i) => l !== sc.levels[i]);
+        w(`${sv(c)} <- factor(${sv(c)}, levels = c(${sc.levels.map(rs).join(", ")})${renamed ? `,\n  labels = c(${labs.map(rs).join(", ")})` : ""})`,
+          `pal_${safe(c)} <- c(${sc.levels.map((l) => `${rs(sc.labelOf(l))} = ${rs(sc.map[l])}`).join(", ")})`);
+      } else {
+        const stops = d3.range(9).map((i) => { const t = i / 8; const v = sc.log ? Math.pow(10, Math.log10(sc.min) + t * (Math.log10(sc.max) - Math.log10(sc.min))) : sc.min + t * (sc.max - sc.min); return sc.fn(v); });
+        w(`grad_${safe(c)} <- c(${stops.map(rs).join(", ")})   # ${sc.palette}${sc.reverse ? ", reversed" : ""}`);
+      }
+    });
+  }
+  const scaleLine = (aes, c, title = c) => {
+    const sc = scales.get(c); if (!sc) return "";
+    if (sc.type === "discrete") return `scale_${aes}_manual(values = pal_${safe(c)}, name = ${rs(title)}, na.value = ${rs(sc.na)}, drop = TRUE)`;
+    return `scale_${aes}_gradientn(colours = grad_${safe(c)}, limits = c(${num(sc.min, 6)}, ${num(sc.max, 6)}), name = ${rs(title)}, na.value = ${rs(sc.na)}${sc.log ? ", trans = \"log10\"" : ""})`;
+  };
+
+  // ---------------------------------------------------------------- ancestral states for branch colours
+  const br = S.branches;
+  let branchAes = "";
+  let branchScale = "";
+  const asrCol = br.colorMode === "asr" && br.colorColumn && scales.get(br.colorColumn) ? br.colorColumn : null;
+  if (asrCol) {
+    pkgs.add("phytools");
+    const sc = scales.get(asrCol);
+    const a = "asr_" + safe(asrCol);
+    w("", `# ---- Ancestral states of ${asrCol} for the branch colours ----`,
+      "# Maps nodes of a tree pruned to tips with data back onto the full tree",
+      "map_nodes <- function(full, pruned) { n <- Ntip(pruned); sapply((n + 1):(n + pruned$Nnode), function(k) getMRCA(full, extract.clade(pruned, k)$tip.label)) }");
+    if (sc.type === "continuous") {
+      w(`x <- setNames(${sc.log ? "log10(" + sv(asrCol) + ")" : sv(asrCol)}, dat$label); x <- x[!is.na(x)]`,
+        "phy_x <- keep.tip(phy, names(x))",
+        "anc <- fastAnc(phy_x, x[phy_x$tip.label])   # Brownian motion, maximum likelihood",
+        `node_vals <- data.frame(node = c(match(names(x), phy$tip.label), map_nodes(phy, phy_x)), ${a} = ${sc.log ? "10^" : ""}c(x, anc))`,
+        "tree <- full_join(tree, node_vals, by = \"node\")");
+      branchAes = `aes(colour = ${a}), continuous = "colour"`;
+      branchScale = scaleLine("colour", asrCol);
+    } else {
+      w(`states <- setNames(as.character(${sv(asrCol)}), dat$label)`,
+        `lev <- levels(${sv(asrCol)})`,
+        "# tips without data get equal prior probabilities",
+        "X <- t(sapply(phy$tip.label, function(t) { s <- states[t]; if (is.na(s)) rep(1 / length(lev), length(lev)) else as.numeric(lev == s) }))",
+        "colnames(X) <- lev",
+        "fit <- fitMk(phy, X, model = \"ER\")   # Mk model, equal rates",
+        "anc <- ancr(fit)$ace                  # marginal probabilities at internal nodes",
+        "anc <- anc[as.character((Ntip(phy) + 1):(Ntip(phy) + Nnode(phy))), , drop = FALSE]   # internal nodes only",
+        `node_vals <- data.frame(node = seq_len(Ntip(phy) + Nnode(phy)), ${a} = factor(c(states[phy$tip.label], lev[apply(anc, 1, which.max)]), levels = lev))`,
+        "tree <- full_join(tree, node_vals, by = \"node\")");
+      branchAes = `aes(colour = ${a})`;
+      branchScale = `scale_colour_manual(values = pal_${safe(asrCol)}, name = ${rs(asrCol)}, na.value = ${rs(br.color)})`;
+    }
+  } else if (br.colorMode === "annotation" && br.colorAnnotation) {
+    branchAes = `aes(colour = ${bt(br.colorAnnotation)})`;
+    notes.push(`Branch colours use the node annotation "${br.colorAnnotation}" with ggplot2's default colours.`);
+  }
+  // clade highlights drawn as coloured branches
+  const branchClades = layers.filter((l) => l.type === "highlight" && l.style === "branches" && l.nodeId != null);
+  if (branchClades.length && !branchAes) {
+    w("", "# ---- Clades with coloured branches ----");
+    w(`tree <- groupClade(tree, .node = c(${branchClades.map((l) => `${rs(l.label || "clade")} = node_of(c(${tipPair(l.nodeId)}))`).join(", ")}))`);
+    branchAes = "aes(colour = group)";
+    branchScale = `scale_colour_manual(values = c("0" = ${rs(hex(br.color))}, ${branchClades.map((l) => `${rs(l.label || "clade")} = ${rs(hex(l.fill))}`).join(", ")}), guide = "none")`;
+  }
+
+  function tipPair(id) {
+    let node = null; walk(tree, (n) => { if (n.id === id) node = n; });
+    if (!node) return "NA";
+    const tips = descendantTips(node).map((t) => t.name);
+    return (tips.length === 1 ? [tips[0]] : [tips[0], tips[tips.length - 1]]).map(rs).join(", ");
+  }
+
+  // ---------------------------------------------------------------- base tree
+  const layoutName = { rectangular: "rectangular", roundrect: "roundrect", slanted: "slanted", curved: "ellipse", ellipse: "ellipse", circular: "circular", fan: "fan", unrooted: "equal_angle", daylight: "daylight" }[lay.type] || "rectangular";
+  if (lay.type === "curved") notes.push("ggtree has no S-curved branches; the script uses its closest style, \"ellipse\".");
+  w("", "# ---- Figure ---------------------------------------------------------------");
+  const args = [`tree`];
+  if (branchAes) args.push(branchAes);
+  args.push(`layout = ${rs(layoutName)}`);
+  if (lay.type === "fan") args.push(`open.angle = ${num(lay.openAngle, 4)}`);
+  if (lay.branchLengths !== "lengths") args.push("branch.length = \"none\"");
+  args.push(`linewidth = lw(${num(br.width, 3)})`);
+  if (!branchAes) args.push(`colour = ${rs(hex(br.color))}`);
+  w(`p <- ggtree(${args.join(", ")})`);
+  if (cols.length) w("p <- p %<+% dat   # attach the data to the tips");
+  if (branchScale) w(`p <- p + ${branchScale}`);
+  let usedColour = !!branchAes, usedFill = false;
+  const newColour = () => { if (usedColour) { pkgs.add("ggnewscale"); w("p <- p + new_scale_colour()"); } usedColour = true; };
+  const newFill = () => { if (usedFill) { pkgs.add("ggnewscale"); w("p <- p + new_scale_fill()"); } usedFill = true; };
+
+  const axis = layers.find((l) => l.type === "timeAxis");
+  const geoL = layers.find((l) => l.type === "geoScale");
+  const timeMode = !polar && !unrooted && ((axis && axis.mode === "time") || geoL);
+  if (timeMode) w("p <- revts(p)   # time runs from the root (negative) to the present (0)");
+  if (lay.direction === "left" && !polar && !unrooted) w("p <- p + scale_x_reverse()");
+  if (lay.direction === "down" && !polar && !unrooted) w("p <- p + coord_flip() + scale_x_reverse() + scale_y_reverse()");
+  if (lay.direction === "up" && !polar && !unrooted) w("p <- p + coord_flip() + scale_y_reverse()");
+  if (polar && lay.rotation) w(`p <- rotate_tree(p, ${num(lay.rotation, 4)})`);
+  if (polar && lay.innerRadius) w(`p <- p + xlim(${num(-(g.r0 || 0) / kx, 4)}, NA)   # empty centre`);
+
+  // collapsed clades and stretched clades
+  Object.entries(S.collapsed || {}).forEach(([id, c]) => {
+    const pair = tipPair(Number(id)); if (pair === "NA") return;
+    w(`n <- node_of(c(${pair}))`,
+      `p <- collapse(p, node = n, mode = "max", fill = ${rs(hex(c.fill || "#BDBDBD"))}, colour = ${rs(hex(br.color))})`,
+      `p <- p + annotate("text", x = max(p$data$x[p$data$isTip]), y = p$data$y[p$data$node == n], label = ${rs(c.label || "")}, hjust = -0.1, size = pt(${fs(fontSize)}), family = ${rs(family)})`);
+  });
+  Object.entries(S.scaled || {}).forEach(([id, f]) => {
+    const pair = tipPair(Number(id)); if (pair === "NA" || f === 1) return;
+    w(`p <- scaleClade(p, node = node_of(c(${pair})), scale = ${num(f, 3)})`);
+  });
+
+  // time axis background bands / grid
+  const ticks = (() => {
+    if (!axis || unrooted) return [];
+    const depth = g.maxDepth - (g.rootEdgeUnits || 0);
+    const rootAge = axis.mode === "time" && axis.rootAge ? axis.rootAge : depth;
+    return d3.scaleLinear().domain([0, rootAge]).nice(axis.ticks || 5).ticks(axis.ticks || 5).filter((t) => t <= rootAge + 1e-9).map((t) => ({ t, x: axis.mode !== "time" ? t : timeMode ? -t * depth / rootAge : depth - t * depth / rootAge }));
+  })();
+  if (axis && axis.grid !== "none" && ticks.length) {
+    w("# background guides from the time axis (moved under the tree)",
+      "under <- function(p) { n <- length(p$layers); p$layers <- p$layers[c(n, seq_len(n - 1))]; p }");
+    if (axis.grid === "bands") {
+      const sorted = [...ticks].sort((a, b) => a.x - b.x);
+      for (let i = 0; i < sorted.length - 1; i += 2) w(`p <- under(p + annotate("rect", xmin = ${num(sorted[i].x, 6)}, xmax = ${num(sorted[i + 1].x, 6)}, ymin = 0.5, ymax = ${N + 0.5}, fill = ${rs(hex(axis.gridColor))}, alpha = 0.5))`);
+    } else {
+      w(`p <- under(p + geom_vline(xintercept = c(${ticks.map((t) => num(t.x, 6)).join(", ")}), colour = ${rs(hex(axis.gridColor))}, linewidth = lw(0.4)${axis.grid === "dashed" ? ", linetype = \"dashed\"" : ""}))`);
+    }
+  }
+
+  // ---------------------------------------------------------------- layers
+  const tipLayer = layers.find((l) => l.type === "tipLabels");
+  const tipFont = tipLayer?.fontSize || fontSize;
+  let firstTrack = true;
+  const labelsEndPt = (g.labelsEndU ?? treeSpanPt) - treeSpanPt; // points from the deepest tip to the end of the labels
+  const silCode = [];
+
+  layers.forEach((l) => {
+    switch (l.type) {
+      case "tipLabels": {
+        const face = l.italic && l.bold ? "bold.italic" : l.italic ? "italic" : l.bold ? "bold" : "plain";
+        const labelAes = l.labelColumn ? bt(l.labelColumn) : l.underscores ? "gsub(\"_\", \" \", label)" : "label";
+        const a = [`aes(label = ${labelAes}${l.colorBy && scales.get(l.colorBy) ? `, colour = ${bt(l.colorBy)}` : ""})`,
+          `size = pt(${fs(tipFont)})`, `fontface = ${rs(face)}`, `family = ${rs(family)}`, `offset = ${num(l.offset, 3)} * u`];
+        if (!(l.colorBy && scales.get(l.colorBy))) a.push(`colour = ${rs(hex(l.color))}`);
+        if (!polar && !unrooted && lay.direction === "down") a.push("angle = -90", "hjust = 0");
+        if (!polar && !unrooted && lay.direction === "up") a.push("angle = 90", "hjust = 0");
+        if (l.align) a.push("align = TRUE", `linetype = ${l.leader === "none" ? "NA" : rs(l.leader === "dotted" ? "dotted" : l.leader === "dashed" ? "dashed" : "solid")}`, "linesize = lw(0.35)");
+        if (l.colorBy && scales.get(l.colorBy)) newColour();
+        w("", "# tip labels", `p <- p + geom_tiplab(${a.join(", ")})`);
+        if (l.colorBy && scales.get(l.colorBy)) w(`p <- p + ${scaleLine("colour", l.colorBy)}`);
+        break;
+      }
+      case "nodeLabels": {
+        let lab;
+        if (l.source === "support") lab = anySupport ? "support" : "label";
+        else if (l.source === "name") lab = "label";
+        else if (l.source === "age") lab = "branch.length"; // replaced below
+        else lab = bt(l.annotationKey || "label");
+        if (l.source === "age") lab = "round(max(x) - x, 2)";
+        const val = l.source === "support" && l.percent ? `${lab} * 100` : lab;
+        const labExpr = l.decimals != null ? `round(${val}, ${l.decimals})` : val;
+        const sub = [];
+        if (l.min != null) sub.push(`${lab} >= ${num(l.min, 6)}`);
+        if (l.max != null) sub.push(`${lab} <= ${num(l.max, 6)}`);
+        const pos = l.position === "below" ? "vjust = 1.4, hjust = 1.1" : l.position === "center" ? "vjust = 0.5, hjust = 0.5" : "vjust = -0.5, hjust = 1.1";
+        w("", "# node labels", `p <- p + geom_nodelab(aes(label = ${labExpr}${sub.length ? `, subset = !isTip & ${sub.join(" & ")}` : ""}), size = pt(${fs(l.fontSize || fontSize * 0.85)}), colour = ${rs(hex(l.color))}, family = ${rs(family)}, ${pos})`);
+        break;
+      }
+      case "supportSymbols": {
+        const col = l.key === "auto" ? (anySupport ? "support" : null) : bt(l.key);
+        if (!col) { notes.push("Support symbols were skipped: the tree has no support values."); break; }
+        let maxSup = 0; walk(tree, (n) => { const s = supportOf(n, l.key); if (s != null) maxSup = Math.max(maxSup, s); });
+        const k = (l.percentScale === "auto" ? maxSup > 1.0001 : l.percentScale === true || l.percentScale === "percent") ? 100 : 1;
+        const th = [...l.thresholds].sort((a, b) => b.min - a.min);
+        const breaks = [...th.map((t) => t.min * k).reverse(), Infinity];
+        const labels = [...th].reverse().map((t) => t.label);
+        const fills = [...th].reverse().map((t) => hex(t.fill));
+        newFill();
+        w("", "# support symbols, one class per threshold",
+          `p <- p + geom_nodepoint(aes(subset = !isTip & !is.na(${col}) & ${col} >= ${num(th[th.length - 1].min * k, 6)},`,
+          `    fill = cut(${col}, breaks = c(${breaks.map((b) => (b === Infinity ? "Inf" : num(b, 6))).join(", ")}), labels = c(${labels.map(rs).join(", ")}), right = FALSE, include.lowest = TRUE)),`,
+          `  shape = ${SHAPES[l.shape] || 21}, size = pt(${fs(l.size)}), colour = ${rs(l.stroke === "none" ? "transparent" : hex(l.stroke))}, stroke = lw(${num(l.strokeWidth, 3)}))`,
+          `p <- p + scale_fill_manual(values = c(${labels.map((lb, i) => `${rs(lb)} = ${rs(fills[i])}`).join(", ")}), name = "Support"${l.legend ? "" : ", guide = \"none\""})`);
+        break;
+      }
+      case "tipPoints":
+      case "nodePoints": {
+        const geom = l.type === "tipPoints" ? "geom_tippoint" : "geom_nodepoint";
+        const mapped = l.colorBy && scales.get(l.colorBy);
+        if (l.type === "nodePoints" && mapped) notes.push("Node points coloured by data use the tips' data only in ggtree; inner nodes stay grey.");
+        const sub = l.type === "nodePoints" && !l.includeRoot ? "subset = !isTip & node != rootnode(phy)" : "";
+        const aesParts = [mapped ? `fill = ${bt(l.colorBy)}` : "", sub].filter(Boolean);
+        if (mapped) newFill();
+        w("", `# ${l.type === "tipPoints" ? "tip" : "node"} points`,
+          `p <- p + ${geom}(${aesParts.length ? `aes(${aesParts.join(", ")}), ` : ""}shape = ${SHAPES[l.shape] || 21}, size = pt(${fs(l.size)})${mapped ? "" : `, fill = ${rs(hex(l.fill))}`}, colour = ${rs(l.stroke === "none" ? "transparent" : hex(l.stroke))}, stroke = lw(${num(l.strokeWidth, 3)})${l.type === "tipPoints" && l.offset ? `, position = position_nudge(x = ${num(l.offset, 3)} * u)` : ""})`);
+        if (mapped) w(`p <- p + ${scaleLine("fill", l.colorBy)}`);
+        break;
+      }
+      case "highlight": {
+        if (l.style === "branches" || l.nodeId == null) break;
+        const type = l.style === "round" ? "roundrect" : l.style === "gradient" ? "gradient" : "rect";
+        const ext = l.extend === "labels" ? Math.max(0, labelsEndPt) : 0;
+        w("", `# clade highlight${l.label ? ": " + l.label : ""}`,
+          `p <- p + geom_hilight(node = node_of(c(${tipPair(l.nodeId)})), fill = ${rs(hex(l.fill))}, alpha = ${num(l.opacity, 3)}, type = ${rs(type)}${ext ? `, extend = ${num(ext, 4)} * u, align = "right"` : ""}${type === "gradient" ? ", gradient.direction = \"rt\"" : ""})`,
+          "p$layers <- p$layers[c(length(p$layers), seq_len(length(p$layers) - 1))]   # draw it under the tree");
+        break;
+      }
+      case "cladeLabel": {
+        let pair = l.nodeId != null ? tipPair(l.nodeId) : null;
+        if ((!pair || pair === "NA") && Array.isArray(l.tips) && l.tips.length) pair = l.tips.slice(0, 2).map(rs).join(", ");
+        if (!pair || pair === "NA") break;
+        const uBar = g.clades?.[l.id];
+        const offPt = uBar != null ? uBar - treeSpanPt : (labelsEndPt + l.offset);
+        const face = l.italic && l.bold ? "bold.italic" : l.italic ? "italic" : l.bold ? "bold" : "plain";
+        w("", `# clade label: ${l.text}`,
+          `p <- p + geom_cladelab(node = node_of(c(${pair})), label = ${rs(l.text)}, align = TRUE, offset = ${num(offPt, 4)} * u, offset.text = ${num(l.textOffset + l.barWidth / 2, 3)} * u,`,
+          `  barsize = lw(${num(l.barWidth, 3)}), barcolour = ${rs(hex(l.color))}, textcolour = ${rs(hex(l.color))}, fontsize = pt(${fs(l.fontSize || fontSize)}), fontface = ${rs(face)}, family = ${rs(family)}${l.rotate ? ", angle = 270, hjust = 0.5" : ""})`);
+        break;
+      }
+      case "heatmap":
+      case "bars":
+      case "dots": {
+        if (unrooted) break;
+        pkgs.add("ggtreeExtra");
+        const gapToFirst = firstTrack ? (tipLayer ? (g.labelsEndU ?? treeSpanPt) - treeSpanPt : 0) : 0;
+        if (l.type === "heatmap") {
+          const hcols = (l.columns || []).filter((c) => scales.get(c));
+          hcols.forEach((c, i) => {
+            const off = i === 0 ? gapToFirst + l.offset : l.gap;
+            newFill();
+            w("", `# heatmap column: ${c}`,
+              `p <- p + geom_fruit(data = dat, geom = geom_tile, mapping = aes(y = label, x = ${rs(c)}, fill = ${bt(c)}),`,
+              `  pwidth = ${rel(l.cellWidth)}, offset = ${rel(off)}${l.border !== "none" ? `, colour = ${rs(hex(l.border))}` : ""}${l.colnames ? `,\n  axis.params = list(axis = "x", text.angle = ${num(l.colnameAngle, 3)}, text.size = pt(${fs(fontSize)}), hjust = 1, vjust = 0.5)` : ""})`,
+              `p <- p + ${scaleLine("fill", c)}`);
+          });
+        } else {
+          const c = l.column; if (!c || !scales.get(c)) break;
+          const mapped = l.colorBy && scales.get(l.colorBy);
+          if (mapped) newFill();
+          const geom = l.type === "bars" ? "geom_col" : "geom_point";
+          const style = l.type === "bars"
+            ? `${mapped ? "" : `fill = ${rs(hex(l.fill))}, `}width = ${num(l.barHeight, 3)}, orientation = "y"`
+            : `${mapped ? "shape = 21, " : `colour = ${rs(hex(l.fill))}, `}size = pt(${fs(l.size)})`;
+          const ax = l.axis ? `axis.params = list(axis = "x", text.size = pt(${fs(fontSize * 0.85)}), nbreak = 3${l.title ? `, title = ${rs(c)}, title.size = pt(${fs(fontSize)}), title.height = 0.02` : ""}), grid.params = list()` : "";
+          w("", `# ${l.type === "bars" ? "bar chart" : "dot plot"}: ${c}`,
+            `p <- p + geom_fruit(data = dat, geom = ${geom}, mapping = aes(y = label, x = ${bt(c)}${mapped ? `, fill = ${bt(l.colorBy)}` : ""}),`,
+            `  pwidth = ${rel(l.width)}, offset = ${rel(gapToFirst + l.offset)}, ${style}${ax ? ",\n  " + ax : ""})`);
+          if (mapped) w(`p <- p + ${scaleLine("fill", l.colorBy)}`);
+          if (l.type === "dots" && l.stem) notes.push("Dot plot stems aren't drawn by the script.");
+        }
+        firstTrack = false;
+        break;
+      }
+      case "pies": {
+        const c = l.column; const sc = scales.get(c);
+        if (!sc || sc.type !== "discrete") break;
+        pkgs.add("phytools");
+        w("", `# ancestral state pies for ${c} (Mk model, equal rates)`,
+          `states_p <- setNames(as.character(${sv(c)}), dat$label)`,
+          `lev_p <- levels(${sv(c)})`,
+          "Xp <- t(sapply(phy$tip.label, function(t) { s <- states_p[t]; if (is.na(s)) rep(1 / length(lev_p), length(lev_p)) else as.numeric(lev_p == s) }))",
+          "colnames(Xp) <- lev_p",
+          "anc_p <- ancr(fitMk(phy, Xp, model = \"ER\"))$ace",
+          "anc_p <- anc_p[as.character((Ntip(phy) + 1):(Ntip(phy) + Nnode(phy))), , drop = FALSE]",
+          "anc_df <- data.frame(node = (Ntip(phy) + 1):(Ntip(phy) + Nnode(phy)), anc_p, check.names = FALSE)",
+          `pies <- nodepie(anc_df, cols = 2:(length(lev_p) + 1), color = pal_${safe(c)}[lev_p], outline.color = ${rs(hex(l.stroke))}, outline.size = lw(${num(l.strokeWidth, 3)}))`,
+          `p <- p + geom_inset(pies, width = ${num(2 * l.radius, 4)} * u / diff(range(p$data$x)), height = ${num(2 * l.radius / slotPt, 4)} / diff(range(p$data$y)))`);
+        if (l.tips) notes.push("Pies at the tips aren't drawn by the script.");
+        break;
+      }
+      case "hpd": {
+        const key = g.hpdKey; if (!key || !hasAnn) break;
+        const rkey = key.replace(/95%/, "0.95");
+        w("", "# node age bars (95% HPD)", `p <- p + geom_range(range = ${rs(rkey)}, colour = ${rs(hex(l.color))}, alpha = ${num(l.opacity, 3)}, linewidth = lw(${num(l.width, 3)}))`);
+        break;
+      }
+      case "taxaLinks": {
+        (l.links || []).forEach((lk) => {
+          w(`p <- p + geom_taxalink(taxa1 = ${rs(lk.from)}, taxa2 = ${rs(lk.to)}, colour = ${rs(hex(l.color))}, linewidth = lw(${num(l.width, 3)}), alpha = ${num(l.opacity, 3)}, curvature = ${num(l.curvature, 3)}${l.dashed ? ", linetype = \"dashed\"" : ""})`);
+        });
+        break;
+      }
+      case "scaleBar": {
+        w("", "# scale bar", `p <- p + geom_treescale(${l.length ? `width = ${num(l.length, 4)}, ` : ""}linesize = lw(${num(l.width, 3)}), fontsize = pt(${fs(fontSize)}))`);
+        break;
+      }
+      case "silhouette": {
+        const im = l.image; if (!im) break;
+        const meta = (fig.silhouettes || []).find((s) => s.id === l.id);
+        const xy = meta ? pageToData(meta.cx, meta.cy) : null;
+        if (!xy) { notes.push(`The silhouette "${im.name}" isn't placed by the script for this layout.`); break; }
+        if (timeMode) xy[0] -= (g.maxDepth - (g.rootEdgeUnits || 0)); // revts() puts the present at 0
+        const hgt = l.height / slotPt;
+        const common = `height = ${num(hgt, 4)}, fill = ${rs(hex(l.fill))}, color = ${l.stroke && l.stroke !== "none" ? rs(hex(l.stroke)) : "NA"}, alpha = ${num(l.opacity, 3)}, horizontal = ${l.flipX ? "TRUE" : "FALSE"}, vertical = ${l.flipY ? "TRUE" : "FALSE"}, angle = ${num(-(l.rotate || 0), 4)}`;
+        pkgs.add("rphylopic");
+        if (im.source === "phylopic" && im.uuid) {
+          silCode.push(`# ${im.name}: ${im.attribution || im.contributor || "unknown creator"}${im.license ? ", " + im.license : ""}`,
+            `p <- p + geom_phylopic(data = data.frame(x = ${num(xy[0], 6)}, y = ${num(xy[1], 5)}), aes(x = x, y = y), uuid = ${rs(im.uuid)}, ${common}, inherit.aes = FALSE)`);
+        } else if (im.raster) {
+          silCode.push(`# ${im.name}: your own PNG; save it as "${safe(im.name)}.png" next to this script`,
+            `p <- p + add_phylopic(img = png::readPNG(${rs(safe(im.name) + ".png")}), x = ${num(xy[0], 6)}, y = ${num(xy[1], 5)}, ${common})`);
+        } else {
+          pkgs.add("rsvg");
+          const svgText = silhouetteSVG(im);
+          silCode.push(`# ${im.name}: your own SVG, embedded (drawn as an image by rphylopic)`,
+            `img_${safe(im.name)} <- rsvg::rsvg(charToRaw(${RAW(svgText)}), height = 600)`,
+            `p <- p + add_phylopic(img = img_${safe(im.name)}, x = ${num(xy[0], 6)}, y = ${num(xy[1], 5)}, ${common})`);
+        }
+        break;
+      }
+      default: break;
+    }
+  });
+
+  if (silCode.length) {
+    w("", "# ---- Silhouettes (rphylopic) ----", "# rphylopic 1.5 or later; in older versions use ysize = instead of height =", ...silCode);
+    const credits = layers.filter((l) => l.type === "silhouette" && l.image?.source === "phylopic");
+    if (credits.length) notes.push("Credit PhyloPic silhouettes in the legend: " + credits.map((l) => `${l.image.name}, ${l.image.attribution || l.image.contributor || "unknown"}`).join("; ") + ".");
+    if (polar) notes.push("rphylopic images in circular layouts may need nudging.");
+  }
+
+  // ---------------------------------------------------------------- axes, geological scale, theme
+  if (axis && !unrooted && !polar) {
+    const lab = axis.label || (axis.mode === "time" ? "Time" : "Distance");
+    if (axis.mode === "time") w("", "# time axis", `p <- p + scale_x_continuous(breaks = c(${ticks.map((t) => num(t.x, 6)).join(", ")}), labels = c(${ticks.map((t) => num(t.t, 6)).join(", ")}), name = ${rs(lab)}) + theme_tree2()`);
+    else w("", "# distance axis", `p <- p + scale_x_continuous(breaks = c(${ticks.map((t) => num(t.x, 6)).join(", ")}), name = ${rs(lab)}) + theme_tree2()`);
+  }
+  if (geoL && timeMode && (!lay.direction || lay.direction === "right")) {
+    pkgs.add("deeptime");
+    const lv = { stage: "stages", age: "stages", epoch: "epochs", period: "periods", era: "eras", eon: "eons" };
+    const lvls = (geoL.levels || ["epoch", "period"]).map((x) => lv[x]).filter(Boolean);
+    w("", "# geological timescale (deeptime)",
+      `p <- p + coord_geo(xlim = range(ggplot_build(p)$layout$panel_params[[1]]$x.range), ylim = c(0, ${N + 1}), neg = TRUE, expand = FALSE, clip = "off",`,
+      `  dat = list(${lvls.map(rs).join(", ")}), pos = list(${lvls.map(() => "\"b\"").join(", ")}), abbrv = list(${lvls.map((_, i) => (i === 0 ? "TRUE" : "FALSE")).join(", ")}),`,
+      `  size = list(${lvls.map(() => `pt(${fs(fontSize * 0.85)})`).join(", ")}), height = list(${lvls.map(() => `unit(${num(geoL.height, 3)}, "pt")`).join(", ")}))`);
+  } else if (geoL) notes.push("The geological timescale is only written for right-facing trees with a time axis.");
+
+  const legendPos = S.legend?.show === false ? "none" : (S.legend?.position || "right");
+  w("", "# ---- Theme ----",
+    `p <- p + theme(text = element_text(family = ${rs(family)}, size = ${num(fontSize, 3)}),`,
+    `  legend.position = ${rs(legendPos)}, legend.text = element_text(size = ${num(S.legend?.fontSize || fontSize, 3)}), legend.title = element_text(size = ${num(S.legend?.fontSize || fontSize, 3)}, face = "bold"),`,
+    `  plot.margin = margin(${num(S.page.margin, 3)}, ${num(S.page.margin, 3)}, ${num(S.page.margin, 3)}, ${num(S.page.margin, 3)}, "pt")${S.page.background && S.page.background !== "none" ? `, plot.background = element_rect(fill = ${rs(hex(S.page.background))}, colour = NA)` : ""})`);
+
+  const wmm = num(fig.width / PT_PER_MM, 4), hmm = num(fig.height / PT_PER_MM, 4);
+  w("", "# ---- Save at the same size as in phyloScope ----",
+    "p",
+    `ggsave(${rs(name + ".pdf")}, p, width = ${wmm}, height = ${hmm}, units = "mm")`,
+    `ggsave(${rs(name + ".svg")}, p, width = ${wmm}, height = ${hmm}, units = "mm")   # needs svglite`);
+
+  // header: packages and notes
+  const bioc = ["ggtree", "treeio", "ggtreeExtra"].filter((p) => pkgs.has(p));
+  const cran = [...pkgs].filter((p) => !bioc.includes(p));
+  const head = [
+    "# Packages (install once):",
+    `#   install.packages(c(${[...cran, "BiocManager", "svglite"].map(rs).join(", ")}))`,
+    `#   BiocManager::install(c(${bioc.map(rs).join(", ")}))`,
+    "# Written for ggtree 3.10+, ggplot2 3.5+.",
+    ...(notes.length ? ["#", "# Notes:", ...notes.map((n) => "#   - " + n)] : []),
+    "",
+    ...["ape", "ggplot2", "ggtree", "treeio", ...[...pkgs].filter((p) => !["ape", "ggplot2", "ggtree", "treeio", "rsvg"].includes(p))].map((p) => `suppressPackageStartupMessages(library(${p}))`),
+  ];
+  out.splice(headerAt, 0, ...head);
+  return out.join("\n") + "\n";
+}
+
+function writeNewick(root, withAnn) {
+  const q = (name) => {
+    if (!name) return "";
+    if (/[\s:,();[\]'"]/.test(name)) return "'" + name.replace(/'/g, "''") + "'";
+    return name;
+  };
+  const fv = (v) => (Array.isArray(v) ? "{" + v.map(fv).join(",") + "}" : typeof v === "string" && /[,=\s{}]/.test(v) ? '"' + v.replace(/"/g, "") + '"' : String(v));
+  const rec = (n) => {
+    let s = n.children?.length ? "(" + n.children.map(rec).join(",") + ")" : "";
+    s += q(n.name);
+    if (withAnn && n.annotations && Object.keys(n.annotations).length) s += "[&" + Object.entries(n.annotations).map(([k, v]) => k + "=" + fv(v)).join(",") + "]";
+    if (n.length != null) s += ":" + n.length;
+    return s;
+  };
+  return rec(root) + ";";
+}
+
+function silhouetteSVG(im) {
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const rec = (n) => {
+    const attrs = Object.entries(n.a || {}).filter(([k]) => k !== "data-white").map(([k, v]) => ` ${k}="${esc(v)}"`).join("");
+    if (n.t === "g") return `<g${attrs}>${(n.c || []).map(rec).join("")}</g>`;
+    return `<${n.t}${attrs} fill="${n.a?.["data-white"] ? "#FFFFFF" : "#000000"}"/>`;
+  };
+  const [x, y, w, h] = im.viewBox;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${w} ${h}" width="${w}" height="${h}">${im.shapes.map(rec).join("")}</svg>`;
+}
