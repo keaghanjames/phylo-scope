@@ -1,30 +1,54 @@
 # phyloScope
 
-An interactive phylogenetic tree viewer that runs entirely in the browser. Load a Newick-format tree file, explore it visually, and perform common tree editing operations — all without installing any software or sending your data to a server.
+**phyloScope 2.0** is a browser-only studio for publication-quality phylogeny figures. Load a tree
+(Newick, NEXUS, BEAST/MrBayes annotated trees) and a trait table (CSV/TSV), build the figure from
+layers, and export vector files that stay editable in Illustrator, Inkscape or Affinity. Nothing is
+uploaded: trees and data stay in your browser.
 
-**Live app:** https://keaghanjames.github.io/phylo-scope/
+**Live app (1.x):** https://keaghanjames.github.io/phylo-scope/ — the 1.x viewer is still available in 2.0 at `?classic`.
 
-## Features
+## What 2.0 does
 
-- Load trees from `.nwk` / `.tre` files or paste a Newick string directly
-- Rectangular and radial layouts
-- Branch-length scaling with time axis
-- Zoom, pan, and snap-to-node navigation
-- Clade selection, collapse, extract, and delete
-- Paraphyletic group selection with Phylogenetic Diversity calculation
-- Shift-click two nodes to select their MRCA clade
-- Ladderize, reroot, undo, and export to Newick
-- Tip label search
+- **Layouts:** rectangular, rounded, slanted, curved, circular, fan (opening angle, rotation, empty centre),
+  unrooted equal-angle and daylight; root on any side (dendrograms); phylogram or cladogram.
+- **Labels:** tip labels (italic, underscores as spaces, aligned with leader lines, coloured by data,
+  text from a data column), node labels (support, BEAST annotations, node ages), clade bars with labels
+  (auto-stacked when nested).
+- **Symbols:** tip and node points mapped to data, support-value symbols by threshold class,
+  dashed low-support branches.
+- **Clades:** highlight boxes (plain, rounded, gradient; wedges in circular layouts), colour a clade's
+  branches, collapse to triangles, rotate, reroot, midpoint root, keep only a clade, stretch a clade's spacing,
+  links between taxa.
+- **Data tracks aligned to tips:** heatmaps (several columns, separate scales), bar charts and dot/lollipop
+  plots, stacked beside the tree or as rings around circular/fan trees.
+- **Ancestral states, computed in the browser:** Mk (equal rates, ML rate) marginal probabilities as node
+  pies or branch colours; ML Brownian-motion reconstruction as contMap-style colour gradients along branches
+  (optionally on a log scale).
+- **Time:** time axis (time before present or distance from root, user root age), grid lines or alternating
+  bands, 95% HPD node-age bars from BEAST, a geological timescale (ICS 2023 epochs/periods/eras, CGMW colours)
+  and geological shading behind the tree, scale bars.
+- **Legends** for every mapped scale, plus support classes and highlighted clades.
+- **Figures at journal size:** set the width in mm (85 / 120 / 180 presets) and fonts in points.
+- **Exports:** SVG and PDF that keep live text in standard fonts (Helvetica / Times / Courier), named
+  groups per layer, no rasterised parts; PNG at 300 or 600 dpi; the edited tree as Newick; the edited data as CSV.
+- **Projects:** undo/redo, autosave in the browser, and `.phyloscope.json` project files that store the tree,
+  data and every layer.
 
-## Built with
-
-- [React](https://react.dev/) + [Vite](https://vite.dev/)
-- [D3](https://d3js.org/) (hierarchy, zoom, scales)
-- Canvas rendering for performance on large trees
+See [docs/2.0-plan.md](docs/2.0-plan.md) for the design, the ggtree feature map and what is still to come.
 
 ## Local development
 
 ```bash
 npm install
-npm run dev
+npm run dev          # http://localhost:5173/phylo-scope/
+npm test             # parsers, tree edits, ancestral states (checked against brute force), export contract
+npm run test:ui      # mounts the studio in jsdom and clicks through loading, editing and exporting
+npm run examples     # renders the example presets to out-examples/*.svg and *.pdf
 ```
+
+The example trees and traits in `public/examples/` are simulated (`npm run make-examples`), not real data.
+
+## Built with
+
+[React](https://react.dev/), [Vite](https://vite.dev/), [D3](https://d3js.org/) (scales and colour palettes)
+and [jsPDF](https://github.com/parallax/jsPDF) (PDF writing).

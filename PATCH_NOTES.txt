@@ -1,6 +1,18 @@
 PHYLOSCOPE — PATCH NOTES
 ========================
 
+[v2.0.0-alpha] — 2026-12-21  (branch claude/phyloscope-2, not yet released)
+--------------------
+- New figure studio replaces the viewer (1.x viewer kept at ?classic)
+- SVG-based renderer in points with named layer groups; SVG, PDF, PNG export
+- Layer system: tip/node labels, support symbols, points, clade highlights and labels,
+  heatmaps, bars, dots, ancestral-state pies, HPD bars, taxa links, time axis,
+  geological timescale, scale bar; automatic legends
+- Layouts: rectangular, rounded, slanted, curved, circular, fan, unrooted, daylight; four directions
+- Ancestral state reconstruction (Mk marginal, Brownian-motion ML) in the browser
+- Click-to-edit nodes: highlight, label, collapse, rotate, reroot, extract, rescale; undo/redo; projects
+- NEXUS with multiple trees, NHX annotations, quoted labels; CSV/TSV with type detection
+
 [v0.4] — 2026-04-27
 --------------------
 - Trait data editor: persistent panel showing the trait CSV as a live editable table

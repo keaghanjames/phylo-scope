@@ -277,7 +277,9 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
     H = contentH ? contentH + 2 * m : usedH + 2 * m;
     cs.contentBottom = m + usedH;
   } else if (unrooted) {
-    const ul = unrootedLayout(tree, { branchLengths: lay.branchLengths, daylight: type === "daylight" ? (lay.daylight || 3) : 0 });
+    // daylight is O(n^2) per pass, so large trees get fewer passes to keep editing responsive
+    const passes = type === "daylight" ? Math.min(lay.daylight || 3, geo.tips.length > 1500 ? 0 : geo.tips.length > 600 ? 1 : 10) : 0;
+    const ul = unrootedLayout(tree, { branchLengths: lay.branchLengths, daylight: passes });
     const xs = [...ul.xy.values()];
     const ex = d3.extent(xs, (p) => p[0]), ey = d3.extent(xs, (p) => p[1]);
     const pad = (tipLayer ? labelOffset + maxTipW : 0) + 4;
