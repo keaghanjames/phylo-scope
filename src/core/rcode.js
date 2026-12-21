@@ -22,7 +22,7 @@ const fmtNum = (v) => (Math.abs(v) >= 1000 ? d3.format(",")(v) : String(+v.toPre
 const SHAPES = { circle: 21, square: 22, diamond: 23, triangle: 24, "triangle-down": 25 };
 const FAMILY = { Helvetica: "sans", Times: "serif", Courier: "mono" };
 
-export function figureToR({ tree, table, spec, fig, name = "figure", build = "" }) {
+export function figureToR({ tree, table, spec, fig, name = "figure", build = "", anc = null }) {
   const S = spec;
   const g = fig.geom || {};
   const layers = S.layers.filter((l) => l.visible);
@@ -490,6 +490,30 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
         break;
       }
       case "pies": {
+        if (l.source === "imported") {
+          if (!anc?.entries?.length) break;
+          const cols = l.ancColumn ? null : (anc.probColumns || []);
+          let states, rows;
+          if (cols && cols.length >= 2) { states = cols; rows = anc.entries.map((e) => ({ e, p: cols.map((c) => Number(e.row[c]) || 0) })); }
+          else {
+            const col = l.ancColumn || anc.columns.find((c) => c.type === "discrete")?.name; if (!col) break;
+            states = [...new Set(anc.entries.map((e) => e.row[col]).filter((v) => v != null).map(String))].sort();
+            rows = anc.entries.filter((e) => e.row[col] != null).map((e) => ({ e, p: states.map((st) => (st === String(e.row[col]) ? 1 : 0)) }));
+          }
+          rows = rows.filter((r) => r.e.tips.length === 2 || l.tips);
+          if (!rows.length) break;
+          const tsc = l.column && scales.get(l.column);
+          const pal = tsc && tsc.type === "discrete" && states.every((st) => st in tsc.map) ? tsc.map : makeColorScale(states, "discrete", scaleCfg(S, l.column || "anc:pies")).map;
+          w("", `# ancestral state pies from your file (${anc.name}); nodes found by the tips they span`,
+            `anc_df <- data.frame(node = c(${rows.map((r) => `node_of(c(${r.e.tips.map(rs).join(", ")}))`).join(",\n  ")}),`,
+            ...states.map((st, i) => `  ${rs(st)} = c(${rows.map((r) => num(r.p[i], 5)).join(", ")})${i < states.length - 1 ? "," : ""}`),
+            "  , check.names = FALSE)",
+            `pal_anc <- c(${states.map((st) => `${rs(st)} = ${rs(pal[st] || "#999999")}`).join(", ")})`,
+            `pies <- nodepie(anc_df, cols = 2:${states.length + 1}, color = pal_anc[colnames(anc_df)[-1]], outline.color = ${rs(hex(l.stroke))}, outline.size = ps_lw(${num(l.strokeWidth, 3)}))`);
+          lateCode.push("", "# ancestral state pies, sized against the finished panel", "pies <- lapply(pies, function(g) g + theme(plot.margin = margin(0, 0, 0, 0), legend.position = \"none\"))", "pr <- ggplot_build(p)$layout$panel_params[[1]]",
+            `p <- p + geom_inset(pies, width = ${num(4 * l.radius, 4)} * u / diff(pr$x.range), height = ${num(4 * l.radius / slotPt, 4)} / diff(pr$y.range))`);
+          break;
+        }
         const c = l.column; const sc = scales.get(c);
         if (!sc || sc.type !== "discrete") break;
         pkgs.add("phytools");
@@ -506,6 +530,46 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
         lateCode.push("", "# ancestral state pies, sized against the finished panel", "pies <- lapply(pies, function(g) g + theme(plot.margin = margin(0, 0, 0, 0), legend.position = \"none\"))", "pr <- ggplot_build(p)$layout$panel_params[[1]]",
           `p <- p + geom_inset(pies, width = ${num(4 * l.radius, 4)} * u / diff(pr$x.range), height = ${num(4 * l.radius / slotPt, 4)} / diff(pr$y.range))   # x2: a pie fills about half of its box`);
         if (l.tips) notes.push("Pies at the tips aren't drawn by the script.");
+        break;
+      }
+      case "ancValues": {
+        let def = null, valueLabel = l.column || l.ancColumn || "value";
+        if (l.source === "imported") {
+          if (!anc?.entries?.length || !l.ancColumn) break;
+          const es = anc.entries.filter((e) => e.row[l.ancColumn] != null && !isNaN(Number(e.row[l.ancColumn])) && (e.tips.length === 2 || l.tips));
+          if (!es.length) break;
+          const hasCI = l.lowerColumn && l.upperColumn;
+          def = [`av <- data.frame(node = c(${es.map((e) => `node_of(c(${e.tips.map(rs).join(", ")}))`).join(",\n  ")}),`,
+            `  value = c(${es.map((e) => num(Number(e.row[l.ancColumn]), 6)).join(", ")})${hasCI ? "," : ")"}`,
+            ...(hasCI ? [`  lo = c(${es.map((e) => (e.row[l.lowerColumn] == null ? "NA" : num(Number(e.row[l.lowerColumn]), 6))).join(", ")}),`, `  hi = c(${es.map((e) => (e.row[l.upperColumn] == null ? "NA" : num(Number(e.row[l.upperColumn]), 6))).join(", ")}))`] : [])];
+          w("", `# ancestral values from your file (${anc.name}); nodes found by the tips they span`, ...def);
+        } else {
+          const sc0 = scales.get(l.column); if (!sc0 || sc0.type !== "continuous") break;
+          pkgs.add("phytools");
+          const lg = sc0.log;
+          w("", `# ancestral values of ${l.column}: Brownian motion, maximum likelihood, with 95% intervals (phytools::fastAnc)`,
+            "map_nodes <- function(full, pruned) { n <- Ntip(pruned); sapply((n + 1):(n + pruned$Nnode), function(k) getMRCA(full, extract.clade(pruned, k)$tip.label)) }",
+            `x_av <- setNames(${lg ? "log10(" + sv(l.column) + ")" : sv(l.column)}, dat$label); x_av <- x_av[!is.na(x_av)]`,
+            "phy_av <- keep.tip(phy, names(x_av))",
+            "fa <- fastAnc(phy_av, x_av[phy_av$tip.label], CI = TRUE)",
+            `av <- data.frame(node = map_nodes(phy, phy_av), value = ${lg ? "10^fa$ace" : "fa$ace"}, lo = ${lg ? "10^fa$CI95[, 1]" : "fa$CI95[, 1]"}, hi = ${lg ? "10^fa$CI95[, 2]" : "fa$CI95[, 2]"})`);
+          if (l.tips) notes.push("Ancestral values at the tips aren't drawn by the script.");
+        }
+        const sc = l.column && scales.get(l.column)?.type === "continuous" ? scales.get(l.column) : makeColorScale(anc?.entries?.map((e) => Number(e.row[l.ancColumn])).filter((v) => isFinite(v)) || [0, 1], "continuous", scaleCfg(S, "anc:" + (l.ancColumn || "")));
+        const stops = d3.range(9).map((i) => { const t = i / 8; const v = sc.log ? Math.pow(10, Math.log10(sc.min) + t * (Math.log10(sc.max) - Math.log10(sc.min))) : sc.min + t * (sc.max - sc.min); return sc.fn(v); });
+        w("av <- merge(av, p$data[, c(\"node\", \"x\", \"y\")], by = \"node\")");
+        if (l.points !== false) {
+          newFill();
+          w(`p <- p + geom_point(data = av, aes(x, y, fill = value), inherit.aes = FALSE, shape = 21, size = ps_pt(${fs(l.size)}), colour = ${rs(l.stroke === "none" ? "transparent" : hex(l.stroke))}, stroke = ps_lw(${num(l.strokeWidth, 3)})) +`,
+            `  scale_fill_gradientn(colours = c(${stops.map(rs).join(", ")}), limits = c(${num(sc.min, 6)}, ${num(sc.max, 6)}), ${sc.log ? "trans = \"log10\", " : ""}name = ${rs(valueLabel)})`);
+        }
+        if (l.labels && l.labels !== "none") {
+          const dg = l.digits != null && l.digits !== "" ? Number(l.digits) : 2;
+          const lab = l.labels === "valueCI" ? `ifelse(is.na(av$lo), formatC(av$value, format = "f", digits = ${dg}), sprintf("%s [%s, %s]", formatC(av$value, format = "f", digits = ${dg}), formatC(av$lo, format = "f", digits = ${dg}), formatC(av$hi, format = "f", digits = ${dg})))` : `formatC(av$value, format = "f", digits = ${dg})`;
+          if (l.labels === "valueCI") w("if (is.null(av$lo)) { av$lo <- NA; av$hi <- NA }");
+          w(`av$label <- ${lab}`,
+            `p <- p + geom_text(data = av, aes(x, y, label = label), inherit.aes = FALSE, hjust = 0, vjust = 0, nudge_x = ${num(l.size / 2 + 1.5, 3)} * u, size = ps_pt(${fs(l.fontSize || fontSize * 0.8)}), colour = ${rs(hex(l.labelColor || "#333333"))}, family = ${rs(family)})`);
+        }
         break;
       }
       case "hpd": {

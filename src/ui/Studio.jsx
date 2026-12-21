@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { parseTreeText } from "../core/io/nexus.js";
 import { toNewick } from "../core/io/newick.js";
+import { parseAncTable } from "../core/ancimport.js";
 import { parseDelimited, toCSV } from "../core/io/table.js";
 import { assignIds, ladderize, rotate, reroot, midpointRoot, extract, dropTips, findById, descendantTips, isTip, tipNames, annotationKeys, supportOf, countTips } from "../core/tree.js";
 import { renderFigure, joinTipData } from "../core/render.js";
@@ -118,7 +119,7 @@ export default function Studio() {
     if (!doc?.tree) return null;
     const t = focusId != null ? findById(doc.tree, focusId) : null;
     const tree = t && !isTip(t) ? { ...t, length: null } : doc.tree;
-    try { return renderFigure({ tree, table: doc.table, spec: doc.spec, asrCache: tree === doc.tree ? asrCache.current : new Map() }); }
+    try { return renderFigure({ tree, table: doc.table, spec: doc.spec, anc: doc.anc, asrCache: tree === doc.tree ? asrCache.current : new Map() }); }
     catch (e) { console.error(e); return { error: e.message }; }
   }, [doc, asrCache, focusId]);
 
@@ -153,6 +154,16 @@ export default function Studio() {
   useLayoutEffect(applyView, [viewBox, canvasSize]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ------------------------------------------------------------ loading
+  function loadAncText(text, name) {
+    try {
+      let originalTree = null;
+      if (doc.original) { try { originalTree = parseTreeText(doc.original)[0].tree; } catch { originalTree = null; } }
+      const anc = parseAncTable(text, { currentTree: doc.tree, originalTree, name });
+      if (!anc.entries.length) { flash("No rows in that file matched a node of this tree. The first column should hold ape node numbers, node labels, or two tip names joined by |.", "error"); return; }
+      setDoc((d) => ({ ...d, anc }));
+      flash(`Loaded ancestral states for ${anc.entries.length} nodes${anc.unmatched.length ? `; ${anc.unmatched.length} rows matched no node` : ""}.`);
+    } catch (e) { flash("Couldn't read that file: " + e.message, "error"); }
+  }
   function loadTreeText(text, name) {
     let parsed;
     try { parsed = parseTreeText(text); } catch (e) { flash("Couldn't read that tree: " + e.message, "error"); return; }
@@ -161,10 +172,11 @@ export default function Studio() {
     applyTree(parsed[0].tree, name);
   }
   function applyTree(tree0, name) {
+    const original = toNewick(tree0, { annotations: false }); // file order, for ape node numbers in imported ancestral states
     const tree = assignIds(ladderize(assignIds(tree0)));
     setSelected(null); asrCache.current.clear();
-    if (doc) setDoc((d) => ({ ...d, tree, name: name || d.name, spec: { ...d.spec, collapsed: {}, scaled: {}, layers: d.spec.layers.map((l) => ("nodeId" in l ? { ...l, nodeId: null } : l)) } }));
-    else dispatch({ type: "reset", doc: { tree, table: null, spec: defaultSpec(), name: name || "tree" } });
+    if (doc) setDoc((d) => ({ ...d, tree, original, anc: null, name: name || d.name, spec: { ...d.spec, collapsed: {}, scaled: {}, layers: d.spec.layers.map((l) => ("nodeId" in l ? { ...l, nodeId: null } : l)) } }));
+    else dispatch({ type: "reset", doc: { tree, original, table: null, spec: defaultSpec(), name: name || "tree" } });
     flash(`Loaded ${countTips(tree)} tips.`);
   }
   function loadTableText(text, name) {
@@ -183,11 +195,13 @@ export default function Studio() {
     setMenu(null);
     try {
       const tt = await (await fetch(BASE + "examples/" + ex.tree)).text();
-      const tree = assignIds(ladderize(assignIds(parseTreeText(tt)[0].tree)));
+      const t0 = parseTreeText(tt)[0].tree;
+      const original = toNewick(t0, { annotations: false });
+      const tree = assignIds(ladderize(assignIds(t0)));
       const table = ex.data ? { ...parseDelimited(await (await fetch(BASE + "examples/" + ex.data)).text()), name: ex.data } : null;
       asrCache.current.clear(); setSelected(null); setActiveLayer(null); setView(null);
       const spec = presetSpec(ex.id, tree, table);
-      dispatch({ type: "set", fn: { tree, table, spec, name: ex.id } });
+      dispatch({ type: "set", fn: { tree, original, table, spec, name: ex.id } });
       // examples can ask for PhyloPic silhouettes by name; fetch them now, from the user's browser
       const want = spec.layers.filter((l) => l.type === "silhouette" && l.autoFetch && !l.image);
       if (want.length) {
@@ -236,7 +250,7 @@ export default function Studio() {
   }
   function exportR() {
     const nm = base.replace(/[^A-Za-z0-9_-]+/g, "_") || "figure";
-    download(nm + "-ggtree.R", figureToR({ tree: doc.tree, table: doc.table, spec: doc.spec, fig, name: nm, build: BUILD }), "text/plain");
+    download(nm + "-ggtree.R", figureToR({ tree: doc.tree, table: doc.table, spec: doc.spec, anc: doc.anc, fig, name: nm, build: BUILD }), "text/plain");
     setMenu(null);
   }
   function exportNewick(notes = false) { download(base + (notes ? "-notes" : "") + ".nwk", toNewick(notes ? withNotes(doc.tree, doc.spec.notes?.items) : doc.tree), "text/plain"); setMenu(null); }
@@ -405,6 +419,7 @@ export default function Studio() {
     columns: doc?.table ? doc.table.columns.filter((c) => c.type !== "key") : [],
     annotationKeys: doc?.tree ? annotationKeys(doc.tree) : [],
     tipNames: doc?.tree ? tipNames(doc.tree) : [],
+    ancColumns: doc?.anc ? doc.anc.columns.map((c) => c.name) : [],
     selected, describeNode,
     collapsedOrder: fig && !fig.error && fig.geom ? fig.geom.tips.filter((t) => t.collapsed).map((t) => t.id) : [],
     nameForNode: (id) => {
@@ -512,7 +527,7 @@ export default function Studio() {
           <div className="ps-panel">
             {tab === "figure" && <FigurePanel spec={spec} setSpec={setSpec} ctx={ctx} />}
             {tab === "layers" && <LayersPanel spec={spec} setSpec={setSpec} active={activeLayer} setActive={setActiveLayer} addLayer={addLayer} ctx={ctx} />}
-            {tab === "data" && <DataPanel doc={doc} setDoc={setDoc} fig={fig} onLoad={() => pickFile(".csv,.tsv,.txt", loadTableText)} clearAsr={() => asrCache.current.clear()} onEdit={() => setModal("table")} />}
+            {tab === "data" && <DataPanel doc={doc} setDoc={setDoc} fig={fig} onLoadAnc={() => pickFile(".csv,.tsv,.txt", loadAncText)} onAddLayer={addLayer} onLoad={() => pickFile(".csv,.tsv,.txt", loadTableText)} clearAsr={() => asrCache.current.clear()} onEdit={() => setModal("table")} />}
           </div>
         </aside>
 
@@ -854,7 +869,34 @@ function SilhouetteCredits({ layers }) {
   );
 }
 
-function DataPanel({ doc, setDoc, fig, onLoad, clearAsr, onEdit }) {
+function AncPanel({ doc, setDoc, onLoadAnc, onAddLayer }) {
+  const a = doc.anc;
+  return (
+    <Section title="Ancestral states from a file">
+      {!a ? (
+        <>
+          <p className="ps-note">Plot ancestral states you made elsewhere, such as ace(), fastAnc() or ancr() in R, or RevBayes. Use one row per node. The first column names the node: an ape node number (the row names R gives), a node label, or two tip names joined by “|”. Then give state probabilities (one column per state), a state, or a value, with optional lower and upper bounds.</p>
+          <button className="ps-btn" onClick={onLoadAnc}>Load ancestral states</button>
+        </>
+      ) : (
+        <>
+          <div className="ps-data-head"><b>{a.name}</b><span className="ps-dim">{a.entries.length} nodes</span>
+            <button className="ps-mini" onClick={onLoadAnc}>replace</button>
+            <button className="ps-mini" onClick={() => setDoc((d) => ({ ...d, anc: null }))}>remove</button></div>
+          <p className={a.unmatched.length ? "ps-warn" : "ps-ok"}>{a.entries.length} rows matched a node{a.unmatched.length ? `; ${a.unmatched.length} didn't (${a.unmatched.slice(0, 5).join(", ")}${a.unmatched.length > 5 ? " …" : ""})` : ""}.</p>
+          {a.byNumber > 0 && <p className="ps-note">{a.byNumber} rows used ape node numbers, read against {a.usedOriginal ? "the tree as it was in your file" : "the tree as drawn now (load the tree file again if the numbers came from it)"}.</p>}
+          <p className="ps-dim">Columns: {a.columns.map((c) => c.name + (a.probColumns.includes(c.name) ? " (probability)" : c.type === "continuous" ? " (number)" : " (state)")).join(", ")}</p>
+          <div className="ps-actions row">
+            {(a.probColumns.length >= 2 || a.columns.some((c) => c.type === "discrete")) && <button className="ps-btn" onClick={() => onAddLayer("pies", { source: "imported" })}>Show as pies</button>}
+            {a.columns.some((c) => c.type === "continuous" && !a.probColumns.includes(c.name)) && <button className="ps-btn" onClick={() => { const v = a.columns.find((c) => c.type === "continuous" && !a.probColumns.includes(c.name)); const lo = a.columns.find((c) => /lo|lower|2\.5|min/i.test(c.name) && c.name !== v.name); const hi = a.columns.find((c) => /hi|upper|97\.5|max/i.test(c.name) && c.name !== v.name); onAddLayer("ancValues", { source: "imported", ancColumn: v.name, lowerColumn: lo?.name || null, upperColumn: hi?.name || null }); }}>Show values at nodes</button>}
+          </div>
+        </>
+      )}
+    </Section>
+  );
+}
+
+function DataPanel({ doc, setDoc, fig, onLoad, clearAsr, onEdit, onLoadAnc, onAddLayer }) {
   const t = doc.table;
   const blank = () => {
     const rows = []; (function rec(n) { if (!n.children?.length) rows.push({ tip: n.name }); else n.children.forEach(rec); })(doc.tree);
@@ -863,6 +905,7 @@ function DataPanel({ doc, setDoc, fig, onLoad, clearAsr, onEdit }) {
   };
   if (!t) return (
     <div>
+      <AncPanel doc={doc} setDoc={setDoc} onLoadAnc={onLoadAnc} onAddLayer={onAddLayer} />
       <p>Load a CSV or TSV with tip labels in the first column and one trait per column.</p>
       <div className="ps-actions row"><button className="ps-btn primary" onClick={onLoad}>Load data table</button><button className="ps-btn" onClick={blank}>Start a blank table</button></div>
       <p className="ps-note">Numbers become continuous scales; text becomes categories. Missing values can be blank or NA. Matching ignores case and treats spaces and underscores alike.</p>
@@ -891,6 +934,7 @@ function DataPanel({ doc, setDoc, fig, onLoad, clearAsr, onEdit }) {
       </div>
       {stats && <p className={stats.matched < stats.total ? "ps-warn" : "ps-ok"}>{stats.matched} of {stats.total} tips matched a row.{stats.unmatched.length ? ` ${stats.unmatched.length} rows match no tip.` : ""}</p>}
       {stats?.unmatched?.length > 0 && <details className="ps-unmatched"><summary>Rows with no matching tip</summary>{stats.unmatched.slice(0, 50).join(", ")}{stats.unmatched.length > 50 ? " …" : ""}</details>}
+      <AncPanel doc={doc} setDoc={setDoc} onLoadAnc={onLoadAnc} onAddLayer={onAddLayer} />
       {t.columns.filter((c) => c.type !== "key").map((c, i) => (
         <ColumnCard key={i} col={c} table={t} sc={doc.spec.scales[c.name] || {}} spec={doc.spec} setScale={(p) => setScale(c.name, p)} setType={(ty) => setType(c.name, ty)} rename={(to) => rename(c.name, to)} />
       ))}

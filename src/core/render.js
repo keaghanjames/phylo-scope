@@ -6,6 +6,7 @@ import { makeColorScale, fmt, hex, scaleCfg } from "./scales.js";
 import { textWidth, FONTS } from "./metrics.js";
 import { discreteASR, continuousASR } from "./asr.js";
 import { GEO } from "./geo.js";
+import { resolveAnc } from "./ancimport.js";
 import * as d3 from "d3";
 
 const PT_PER_MM = 72 / 25.4;
@@ -47,14 +48,15 @@ export function joinTipData(tree, table) {
 function columnInfo(table, name) { return table?.columns.find((c) => c.name === name) || null; }
 
 // ---------------------------------------------------------------- main
-export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
+export function renderFigure({ tree, table, spec, asrCache = new Map(), anc = null }) {
   const S = spec;
   const font = S.font.family in FONTS ? S.font.family : "Helvetica";
   const baseSize = S.font.size;
   const css = FONTS[font].css;
   const mkId = idFactory();
   const join = joinTipData(tree, table);
-  const UNROOTED_OK = new Set(["tipLabels", "nodeLabels", "supportSymbols", "tipPoints", "nodePoints", "pies", "scaleBar", "highlight", "silhouette", "textBox"]);
+  const ancRows = resolveAnc(tree, anc); // imported ancestral states: node id -> row
+  const UNROOTED_OK = new Set(["tipLabels", "nodeLabels", "supportSymbols", "tipPoints", "nodePoints", "pies", "scaleBar", "highlight", "silhouette", "textBox", "ancValues"]);
   const isUnrooted = S.layout.type === "unrooted" || S.layout.type === "daylight";
   // unrooted layouts have no tip axis, so tracks, boxes, clade bars and time axes don't apply
   const layers = S.layers.filter((l) => l.visible && (!isUnrooted || (UNROOTED_OK.has(l.type) && (l.type !== "highlight" || l.style === "branches"))));
@@ -89,6 +91,51 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
   function wantLegend(key, desc) { if (!legendReq.has(key)) legendReq.set(key, desc); }
 
   // ------------------------------------------------ ancestral states
+  // pies: estimated here (Mk, equal rates) or imported (probability columns, or one column of states)
+  function pieData(l) {
+    if (l.source !== "imported") return l.column ? asrFor(l.column) : null;
+    if (!ancRows.size) return null;
+    const cols = l.ancColumn ? null : (anc.probColumns || []);
+    if (cols && cols.length >= 2) {
+      const probs = new Map();
+      ancRows.forEach((r, id) => { const v = Float64Array.from(cols.map((c) => Number(r[c]) || 0)); const sum = v.reduce((a, b) => a + b, 0); if (sum > 0) probs.set(id, v.map((x) => x / sum)); });
+      return { type: "discrete", states: cols, probs };
+    }
+    const col = l.ancColumn || anc.columns.find((c) => c.type === "discrete")?.name;
+    if (!col) return null;
+    const states = [...new Set([...ancRows.values()].map((r) => r[col]).filter((v) => v != null).map(String))].sort();
+    const probs = new Map();
+    ancRows.forEach((r, id) => { if (r[col] == null) return; probs.set(id, Float64Array.from(states.map((st) => (st === String(r[col]) ? 1 : 0)))); });
+    return { type: "discrete", states, probs };
+  }
+  function pieScale(l) {
+    if (l.source !== "imported") return l.column ? scaleFor(l.column) : null;
+    const d = pieData(l); if (!d) return null;
+    if (l.column) { const sc = scaleFor(l.column); if (sc && sc.type === "discrete" && d.states.every((st) => st in sc.map)) return sc; }
+    return makeColorScale(d.states, "discrete", scaleCfg(S, l.column || "anc:pies"));
+  }
+  // values at nodes: Brownian motion estimates with 95% intervals, or imported values (with optional bounds)
+  function ancValueData(l) {
+    if (l.source === "imported") {
+      if (!l.ancColumn || !ancRows.size) return null;
+      const values = new Map(), ci = new Map();
+      ancRows.forEach((r, id) => {
+        const v = Number(r[l.ancColumn]); if (r[l.ancColumn] == null || isNaN(v)) return;
+        values.set(id, v);
+        if (l.lowerColumn && l.upperColumn && r[l.lowerColumn] != null && r[l.upperColumn] != null) ci.set(id, [Number(r[l.lowerColumn]), Number(r[l.upperColumn])]);
+      });
+      return { values, ci, log: false };
+    }
+    if (!l.column) return null;
+    const res = asrFor(l.column);
+    if (!res || res.type !== "continuous") return null;
+    return { values: res.values, ci: res.ci || new Map(), log: !!S.scales[l.column]?.log };
+  }
+  function ancValueScale(l) {
+    if (l.column) { const sc = scaleFor(l.column); if (sc && sc.type === "continuous") return sc; }
+    const d = ancValueData(l); if (!d) return null;
+    return makeColorScale([...d.values.values()], "continuous", scaleCfg(S, "anc:" + (l.ancColumn || "")));
+  }
   function asrFor(column) {
     const info = columnInfo(table, column);
     if (!info) return null;
@@ -221,7 +268,8 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
       if (t.layer.type === "heatmap") t.cols.forEach((c) => { const sc = scaleFor(c); if (sc) wantLegend("col:" + c, { scale: sc, shape: "square" }); });
       else if (t.layer.colorBy) { const sc = scaleFor(t.layer.colorBy); if (sc) wantLegend("col:" + t.layer.colorBy, { scale: sc, shape: "square" }); }
     });
-    L("pies").forEach((l) => { const sc = l.column && scaleFor(l.column); if (sc && sc.type === "discrete") wantLegend("col:" + l.column, { scale: sc, shape: "circle" }); });
+    L("pies").forEach((l) => { const sc = pieScale(l); if (sc && sc.type === "discrete") wantLegend(l.column ? "col:" + l.column : "anc:pies", { scale: sc, shape: "circle" }); });
+    L("ancValues").forEach((l) => { const sc = ancValueScale(l); if (sc) wantLegend(l.column ? "col:" + l.column : "anc:" + l.ancColumn, { scale: sc, shape: "circle" }); });
     if (S.branches.colorMode === "asr" && S.branches.colorColumn) { const sc = scaleFor(S.branches.colorColumn); if (sc) wantLegend("col:" + S.branches.colorColumn, { scale: sc, shape: "line" }); }
     if (S.branches.colorMode === "annotation" && S.branches.colorAnnotation) {
       const vals = []; walk(tree, (n) => vals.push(n.annotations?.[S.branches.colorAnnotation]));
@@ -855,9 +903,8 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
 
   // pies (ancestral states)
   L("pies").forEach((l) => {
-    if (!l.column) return;
-    const res = asrFor(l.column);
-    const sc = scaleFor(l.column);
+    const res = pieData(l);
+    const sc = pieScale(l);
     if (!res || res.type !== "discrete" || !sc) return;
     const els = [];
     geo.nodes.forEach((info) => {
@@ -879,7 +926,31 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
       });
       els.push(el("g", { id: mkId("pie-node-" + info.node.id) }, slices));
     });
-    root.push(el("g", { id: mkId("ancestral-pies-" + l.column) }, els));
+    root.push(el("g", { id: mkId("ancestral-pies-" + (l.column || "imported")) }, els));
+  });
+
+  // ancestral values at nodes (points coloured by value, with optional labels)
+  L("ancValues").forEach((l) => {
+    const d = ancValueData(l); const sc = ancValueScale(l);
+    if (!d || !sc) return;
+    const back = (v) => (d.log ? Math.pow(10, v) : v);
+    const fmtV = (v) => (l.digits != null && l.digits !== "" ? Number(v).toFixed(l.digits) : fmt(v));
+    const size = l.fontSize || baseSize * 0.8;
+    const els = [];
+    geo.nodes.forEach((info) => {
+      if (info.collapsed || (info.tip && !l.tips)) return;
+      const v = d.values.get(info.node.id); if (v == null || !isFinite(v)) return;
+      const [x, y] = nodeXY(info.node.id);
+      const g = [];
+      if (l.points !== false) g.push(el("circle", { cx: r2(x), cy: r2(y), r: r2(l.size / 2), fill: sc.fn(back(v)), stroke: l.stroke === "none" ? "none" : hex(l.stroke), "stroke-width": l.strokeWidth }));
+      if (l.labels && l.labels !== "none") {
+        const ci = d.ci.get(info.node.id);
+        const txt = fmtV(back(v)) + (l.labels === "valueCI" && ci ? ` [${fmtV(back(ci[0]))}, ${fmtV(back(ci[1]))}]` : "");
+        g.push(el("text", { x: r2(x + l.size / 2 + 1.5), y: r2(y - l.size / 2 - 1), ...tf(size, { color: l.labelColor || "#333333" }) }, null, txt));
+      }
+      els.push(el("g", { id: mkId("anc-node-" + info.node.id) }, g));
+    });
+    root.push(el("g", { id: mkId("ancestral-values-" + (l.column || l.ancColumn)) }, els));
   });
 
   // tip points

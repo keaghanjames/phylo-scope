@@ -119,6 +119,7 @@ export function continuousASR(root, tipValues, opts = {}) {
   const useLengths = opts.useLengths !== false;
   const EPS = 1e-12;
   const down = new Map(); // id -> {m, v}
+  let picSS = 0, picN = 0; // phylogenetic independent contrasts, for the Brownian rate
   (function rec(n) {
     if (isTip(n)) {
       const x = tipValues.get(n.name);
@@ -126,14 +127,22 @@ export function continuousASR(root, tipValues, opts = {}) {
       return;
     }
     let sw = 0, swm = 0;
+    let acc = null; // children combined one at a time, each step giving one contrast
     n.children.forEach((c) => {
       rec(c);
       const dc = down.get(c.id);
-      const w = 1 / Math.max(EPS, dc.v + branchLen(c, useLengths));
-      if (isFinite(dc.v)) { sw += w; swm += w * dc.m; }
+      const vc = dc.v + branchLen(c, useLengths);
+      const w = 1 / Math.max(EPS, vc);
+      if (isFinite(dc.v)) {
+        sw += w; swm += w * dc.m;
+        if (acc) { const vv = Math.max(EPS, acc.v + vc); picSS += (acc.m - dc.m) ** 2 / vv; picN++; acc = { m: (acc.m / acc.v + dc.m / vc) / (1 / acc.v + 1 / vc), v: 1 / (1 / Math.max(EPS, acc.v) + 1 / Math.max(EPS, vc)) }; }
+        else acc = { m: dc.m, v: Math.max(EPS, vc) };
+      }
     });
     down.set(n.id, sw > 0 ? { m: swm / sw, v: 1 / sw } : { m: NaN, v: Infinity });
   })(root);
+  const sigma2 = picN > 0 ? picSS / picN : NaN;
+  const vars = new Map(); // conditional variance of each node's state, in units of the Brownian rate
 
   const est = new Map();
   (function up(n, outside) {
@@ -145,6 +154,7 @@ export function continuousASR(root, tipValues, opts = {}) {
       let sw = 0, swm = 0;
       parts.forEach((p) => { const w = 1 / Math.max(EPS, p.v); sw += w; swm += w * p.m; });
       est.set(n.id, isTip(n) && isFinite(d.v) ? d.m : swm / sw);
+      vars.set(n.id, isTip(n) && isFinite(d.v) ? 0 : 1 / sw);
     }
     if (isTip(n)) return;
     n.children.forEach((c, ci) => {
@@ -159,5 +169,8 @@ export function continuousASR(root, tipValues, opts = {}) {
 
   let min = Infinity, max = -Infinity;
   est.forEach((v) => { if (isFinite(v)) { min = Math.min(min, v); max = Math.max(max, v); } });
-  return { type: "continuous", values: est, min, max };
+  // 95% intervals as in phytools::fastAnc(CI = TRUE): estimate ± 1.96 sqrt(sigma² × conditional variance)
+  const ci = new Map();
+  if (isFinite(sigma2)) est.forEach((v, id) => { const vv = vars.get(id); if (isFinite(v) && isFinite(vv)) { const h = 1.96 * Math.sqrt(sigma2 * vv); ci.set(id, [v - h, v + h]); } });
+  return { type: "continuous", values: est, min, max, sigma2, ci };
 }

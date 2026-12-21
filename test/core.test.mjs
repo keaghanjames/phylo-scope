@@ -400,3 +400,35 @@ test("colour schemes from hex codes feed categorical and numeric scales", async 
   const c = makeColorScale([0, 1], "continuous", { ...scaleCfg({ ...S, scales: { m: { palette: "custom:Mine" } } }, "m") });
   assert.equal(c.fn(0), "#111111"); assert.equal(c.fn(1), "#222222");
 });
+
+test("ancestral states from R: ape node numbers, tip pairs, and Brownian intervals that match fastAnc", async () => {
+  const { parseAncTable, resolveAnc } = await import("../src/core/ancimport.js");
+  const { figureToR } = await import("../src/core/rcode.js");
+  const text = readFileSync("public/examples/simulated_48taxa.tre", "utf8");
+  const original = parseTreeText(text)[0].tree;
+  const tree = assignIds(ladderize(assignIds(parseTreeText(text)[0].tree)));
+  // fastAnc(CI = TRUE) output, rows named by ape node number; the tree's node labels are support values
+  const anc = parseAncTable(readFileSync("test/fixtures/temp_fastAnc.csv", "utf8"), { currentTree: tree, originalTree: original });
+  assert.equal(anc.entries.length, 47); assert.equal(anc.byNumber, 47);
+  const rows = resolveAnc(tree, anc);
+  assert.equal(rows.size, 47, "every node found once");
+  assert.ok(Math.abs(rows.get(tree.id).temp - 17.18907) < 1e-4, "root row lands on the root");
+  // the in-app Brownian estimates and intervals are the same as phytools::fastAnc
+  const vals = new Map(parseDelimited(readFileSync("public/examples/simulated_48taxa_traits.csv", "utf8")).rows.map((r) => [r.species, r.mean_temp_C]));
+  const bm = continuousASR(tree, vals);
+  rows.forEach((r, id) => { assert.ok(Math.abs(bm.values.get(id) - r.temp) < 1e-6); assert.ok(Math.abs(bm.ci.get(id)[0] - r.lower) < 1e-6); });
+  // ancr() probabilities: pies from imported probability columns, also in the R export
+  const probs = parseAncTable(readFileSync("test/fixtures/habitat_ARD.csv", "utf8"), { currentTree: tree, originalTree: original });
+  assert.deepEqual(probs.probColumns, ["Desert", "Forest", "Grassland"]);
+  const table = parseDelimited(readFileSync("public/examples/simulated_48taxa_traits.csv", "utf8"));
+  const spec = defaultSpec();
+  spec.layers = [makeLayer("tipLabels"), makeLayer("pies", { source: "imported", column: "habitat" }), makeLayer("ancValues", { source: "model", column: "mean_temp_C", labels: "valueCI" })];
+  const fig = renderFigure({ tree, table, spec, anc: probs });
+  assert.equal((sceneToSVG(fig).match(/id="pie-node-/g) || []).length, 47);
+  assert.ok((sceneToSVG(fig).match(/id="anc-node-/g) || []).length >= 46);
+  const r = figureToR({ tree, table, spec, fig, name: "t", anc: probs });
+  assert.match(r, /anc_df <- data\.frame\(node = c\(node_of/); assert.match(r, /fastAnc\(phy_av, x_av\[phy_av\$tip\.label\], CI = TRUE\)/);
+  // tip pairs work too
+  const pair = parseAncTable("node,v\nAntea_orcius|Antea_neulus,3\n", { currentTree: tree });
+  assert.equal(resolveAnc(tree, pair).get(mrcaByNames(tree, ["Antea_orcius", "Antea_neulus"])).v, "3");
+});

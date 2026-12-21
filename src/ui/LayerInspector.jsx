@@ -38,6 +38,7 @@ function Field({ f, value, set, ctx, layer }) {
     case "colorOrNone": return <Row label={f.label}><Color value={value} onChange={set} allowNone /></Row>;
     case "column": return <Row label={f.label}><Select value={value} onChange={set} options={[["", "—"], ...cols.map((c) => [c.name, c.name])]} /></Row>;
     case "columnNum": return <Row label={f.label}><Select value={value} onChange={set} options={[["", "—"], ...cols.filter((c) => c.type === "continuous").map((c) => [c.name, c.name])]} /></Row>;
+    case "ancColumn": return <Row label={f.label}><Select value={value} onChange={set} options={[["", ctx.ancColumns?.length ? "— " + (f.placeholder || "none") + " —" : "load a file in Data first"], ...(ctx.ancColumns || []).map((c) => [c, c])]} /></Row>;
     case "columnCat": return <Row label={f.label}><Select value={value} onChange={set} options={[["", "—"], ...cols.filter((c) => c.type === "discrete").map((c) => [c.name, c.name])]} /></Row>;
     case "annotationKey": return <Row label={f.label}><Select value={value} onChange={set} options={[...(f.auto ? [["auto", "Automatic"]] : [["", "—"]]), ...(layer.type === "supportSymbols" ? [["label", "Internal node labels"]] : []), ...ctx.annotationKeys.map((k) => [k, k])]} /></Row>;
     case "columns":

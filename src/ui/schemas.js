@@ -103,10 +103,28 @@ export const LAYER_FIELDS = {
     { key: "title", label: "Title", type: "bool" },
   ],
   pies: [
-    { key: "column", label: "Discrete trait", type: "columnCat" },
+    { key: "source", label: "States from", type: "select", options: [["model", "Estimated here (Mk, equal rates)"], ["imported", "Your imported file"]] },
+    { key: "column", label: "Discrete trait", type: "columnCat", when: (l) => l.source !== "imported" },
+    { key: "ancColumn", label: "Column in your file", type: "ancColumn", placeholder: "probability columns", when: (l) => l.source === "imported" },
+    { key: "column", label: "Colours from trait", type: "columnCat", when: (l) => l.source === "imported" },
     { key: "radius", label: "Radius (pt)", type: "number", min: 0.5, max: 15, step: 0.1 },
     { key: "tips", label: "Pies at tips too", type: "bool" },
     { key: "stroke", label: "Slice outline", type: "colorOrNone" },
+  ],
+  ancValues: [
+    { key: "source", label: "Values from", type: "select", options: [["model", "Estimated here (Brownian motion)"], ["imported", "Your imported file"]] },
+    { key: "column", label: "Numeric trait", type: "columnNum", when: (l) => l.source !== "imported" },
+    { key: "ancColumn", label: "Value column", type: "ancColumn", when: (l) => l.source === "imported" },
+    { key: "lowerColumn", label: "Lower bound column", type: "ancColumn", when: (l) => l.source === "imported" },
+    { key: "upperColumn", label: "Upper bound column", type: "ancColumn", when: (l) => l.source === "imported" },
+    { key: "column", label: "Colours from trait", type: "columnNum", when: (l) => l.source === "imported" },
+    { key: "points", label: "Points", type: "bool" },
+    { key: "size", label: "Point size (pt)", type: "number", min: 0.5, max: 15, step: 0.1 },
+    { key: "stroke", label: "Point outline", type: "colorOrNone" },
+    { key: "labels", label: "Labels", type: "select", options: [["none", "None"], ["value", "Value"], ["valueCI", "Value and 95% interval"]] },
+    { key: "digits", label: "Decimal places", type: "number", min: 0, max: 6, step: 1, placeholder: "auto" },
+    { key: "fontSize", label: "Label size (pt)", type: "number", min: 3, max: 14, step: 0.5, placeholder: "auto" },
+    { key: "tips", label: "At tips too", type: "bool" },
   ],
   hpd: [
     { key: "key", label: "Interval annotation", type: "annotationKey", auto: true },
@@ -185,7 +203,7 @@ LAYER_FIELDS.textBox = [
 
 export const LAYER_GROUPS = [
   ["Labels", ["tipLabels", "nodeLabels", "cladeLabel", "textBox"]],
-  ["Symbols", ["tipPoints", "nodePoints", "supportSymbols", "pies"]],
+  ["Symbols", ["tipPoints", "nodePoints", "supportSymbols", "pies", "ancValues"]],
   ["Clades", ["highlight", "taxaLinks", "silhouette"]],
   ["Data tracks", ["heatmap", "bars", "dots"]],
   ["Time", ["timeAxis", "geoScale", "hpd", "scaleBar"]],
