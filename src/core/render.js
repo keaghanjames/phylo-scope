@@ -902,6 +902,9 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
       }
       const u = labelStartU(t);
       els.push(textOut(u, t.pos, str, style));
+      // clickable area over the label, for the editor
+      const meta = nodeMeta.get(t.node.id);
+      if (meta) { const h = Math.min(0.45, (t.span[1] - t.span[0]) / 2), w = tipW.get(t.node.id) || 0; meta.labelPoly = [P(u, t.pos - h), P(u + w, t.pos - h), P(u + w, t.pos + h), P(u, t.pos + h)].map((q) => q.map(r2)); }
       if (tipLayer.align && tipLayer.leader !== "none" && U(maxDepth) - tipDepthU(t) > 3) {
         const u0 = tipDepthU(t) + 1.5, u1 = U(maxDepth) + labelOffset - 1.5;
         leaders.push(el("path", { d: "M" + pt(P(u0, t.pos)) + "L" + pt(P(u1, t.pos)), fill: "none", stroke: "#808080", "stroke-width": 0.35, ...(tipLayer.leader === "dotted" ? { "stroke-dasharray": "0.4 1.2", "stroke-linecap": "round" } : {}) }));
@@ -1030,6 +1033,27 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
       els.push(el("g", { id: mkId("clade-label-" + l.text) }, children));
     });
     root.push(el("g", { id: mkId("clade-labels") }, els));
+  }
+
+  // ------------------------------------------------ notes (phyloScope 1's node notes)
+  const NOTE_COLORS = [["#FEF9C3", "#D97706", "#78350F"], ["#DCFCE7", "#16A34A", "#14532D"], ["#DBEAFE", "#2563EB", "#1E3A8A"], ["#FCE7F3", "#DB2777", "#831843"], ["#EDE9FE", "#7C3AED", "#3B0764"]];
+  if (S.notes?.show !== false && S.notes?.items) {
+    const els = [];
+    const size = baseSize * 0.85;
+    Object.entries(S.notes.items).forEach(([id, note]) => {
+      const n = Number(id);
+      if (!note?.text || (cs.kind !== "free" && !geo.nodes.has(n)) || (cs.kind === "free" && !cs.xy.has(n))) return;
+      const [x, y] = nodeXY(n);
+      const [fill, stroke, color] = NOTE_COLORS[note.color || 0] || NOTE_COLORS[0];
+      const text = String(note.text).slice(0, 120);
+      const tw = textWidth(text, size, font) + 5, th = size + 3;
+      const bx = x + 3, by = y - 3 - th;
+      els.push(el("g", { id: mkId("note-" + text.slice(0, 20)) }, [
+        el("rect", { x: r2(bx), y: r2(by), width: r2(tw), height: r2(th), rx: 1.5, fill, stroke, "stroke-width": 0.4 }),
+        el("text", { x: r2(bx + 2.5), y: r2(by + th - 2.2), ...tf(size, { color }) }, null, text),
+      ]));
+    });
+    if (els.length) root.push(el("g", { id: mkId("notes") }, els));
   }
 
   // ------------------------------------------------ silhouettes

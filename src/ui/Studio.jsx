@@ -7,6 +7,9 @@ import { renderFigure } from "../core/render.js";
 import { sceneToSVG } from "../core/svg.js";
 import { sceneToPDF } from "../core/pdf.js";
 import { figureToR } from "../core/rcode.js";
+import { MultiPanel, SearchBox, NoteEditor, LTTModal, SourceModal, CiteModal, WhatsNewModal, FeedbackModal, DataTableModal } from "./Extras.jsx";
+import { connectingEdges, nodeHeight, cladePD, rootPath, hasLengths, selectionMRCA, withNotes } from "../core/treestats.js";
+import { detectType } from "../core/io/table.js";
 import { defaultSpec, makeLayer, LAYER_TYPES, renameColumn } from "../core/spec.js";
 import { EXAMPLES, presetSpec } from "../core/presets.js";
 import { SEQUENTIAL, QUALITATIVE, makeColorScale } from "../core/scales.js";
@@ -67,6 +70,10 @@ export default function Studio() {
   const [showPaste, setShowPaste] = useState(false);
   const [menu, setMenu] = useState(null);
   const [trees, setTrees] = useState(null); // multiple trees from one file
+  const [multi, setMulti] = useState(() => new Set()); // ⌘/Ctrl+click group
+  const [query, setQuery] = useState("");
+  const [modal, setModal] = useState(() => (localStorage.getItem("phyloscope2-seen-news") ? null : "news"));
+  const [focusId, setFocusId] = useState(null); // view one clade without editing the tree
   const canvasRef = useRef(null);
   const [asrStore] = useState(() => ({ current: new Map() })); // cache of ancestral-state fits, reset when tree/data change
   const asrCache = asrStore;
@@ -95,7 +102,7 @@ export default function Studio() {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); dispatch({ type: e.shiftKey ? "redo" : "undo" }); }
       else if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); dispatch({ type: "redo" }); }
-      else if (e.key === "Escape") { setSelected(null); setMenu(null); }
+      else if (e.key === "Escape") { setSelected(null); setMulti(new Set()); setMenu(null); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -106,9 +113,11 @@ export default function Studio() {
   // ------------------------------------------------------------ figure
   const fig = useMemo(() => {
     if (!doc?.tree) return null;
-    try { return renderFigure({ tree: doc.tree, table: doc.table, spec: doc.spec, asrCache: asrCache.current }); }
+    const t = focusId != null ? findById(doc.tree, focusId) : null;
+    const tree = t && !isTip(t) ? { ...t, length: null } : doc.tree;
+    try { return renderFigure({ tree, table: doc.table, spec: doc.spec, asrCache: tree === doc.tree ? asrCache.current : new Map() }); }
     catch (e) { console.error(e); return { error: e.message }; }
-  }, [doc, asrCache]);
+  }, [doc, asrCache, focusId]);
 
   const fitZoom = useMemo(() => {
     if (!fig || fig.error) return 1;
@@ -193,7 +202,49 @@ export default function Studio() {
     download(nm + "-ggtree.R", figureToR({ tree: doc.tree, table: doc.table, spec: doc.spec, fig, name: nm, build: BUILD }), "text/plain");
     setMenu(null);
   }
-  function exportNewick() { download(base + ".nwk", toNewick(doc.tree), "text/plain"); setMenu(null); }
+  function exportNewick(notes = false) { download(base + (notes ? "-notes" : "") + ".nwk", toNewick(notes ? withNotes(doc.tree, doc.spec.notes?.items) : doc.tree), "text/plain"); setMenu(null); }
+  const hasNotes = Object.keys(doc?.spec?.notes?.items || {}).length > 0;
+
+  // phyloScope 1 selection: click selects, ⌘/Ctrl+click builds a group, ⇧+click selects the clade joining them
+  function clickNode(id, e) {
+    const ids = Array.isArray(id) ? id : [id];
+    if (e.metaKey || e.ctrlKey) {
+      setMulti((prev) => {
+        let base = new Set(prev);
+        if (prev.size === 0 && selected != null) { const sn = findById(doc.tree, selected); base = new Set(sn ? (isTip(sn) ? [sn.id] : descendantTips(sn).map((t) => t.id)) : []); }
+        ids.forEach((i) => { if (base.has(i) && ids.length === 1) base.delete(i); else base.add(i); });
+        return base;
+      });
+      setSelected(null);
+    } else if (e.shiftKey && (selected != null || multi.size > 0)) {
+      const base = new Set(multi); if (selected != null) base.add(selected); ids.forEach((i) => base.add(i));
+      const m = selectionMRCA(doc.tree, base);
+      if (m != null) { setSelected(m); setMulti(new Set()); }
+    } else if (ids.length > 1) { setMulti(new Set(ids)); setSelected(null); }
+    else { setSelected(id === selected ? null : id); setMulti(new Set()); }
+  }
+  // overlay: the ⌘/Ctrl+click group, the branches joining it, and search matches
+  const overlay = useMemo(() => {
+    const out = { edges: [], marks: [] };
+    if (!doc?.tree || !fig || fig.error) return out;
+    if (multi.size) {
+      const par = new Map(); (function rec(n) { (n.children || []).forEach((c) => { par.set(c.id, n.id); rec(c); }); })(doc.tree);
+      connectingEdges(doc.tree, multi).forEach((id) => { const p = par.get(id); if (fig.nodeMeta.has(id) && fig.nodeMeta.has(p)) out.edges.push([p, id]); });
+      multi.forEach((id) => out.marks.push([id, "ps-mark-multi"]));
+    }
+    const q = query.trim().toLowerCase().replace(/_/g, " ");
+    if (q) fig.nodeMeta.forEach((m, id) => { if (m.tip && m.name && m.name.toLowerCase().replace(/_/g, " ").includes(q)) out.marks.push([id, "ps-mark-match"]); });
+    return out;
+  }, [doc, fig, multi, query]);
+  function edgePath(pid, cid) {
+    const a = fig.nodeMeta.get(pid).xy, b = fig.nodeMeta.get(cid).xy;
+    const g = fig.geom || {};
+    if (g.kind === "cart" && ["rectangular", "roundrect"].includes(doc.spec.layout.type)) {
+      const corner = g.dir === "down" || g.dir === "up" ? [b[0], a[1]] : [a[0], b[1]];
+      return `M${a[0]},${a[1]}L${corner[0]},${corner[1]}L${b[0]},${b[1]}`;
+    }
+    return `M${a[0]},${a[1]}L${b[0]},${b[1]}`;
+  }
 
   // ------------------------------------------------------------ node actions
   const selNode = doc?.tree && selected != null ? findById(doc.tree, selected) : null;
@@ -273,7 +324,11 @@ export default function Studio() {
             <button onClick={() => { setMenu(null); treeEdit((t) => ladderize(t, false)); }}>Ladderize (large clades up)</button>
             <button onClick={() => { setMenu(null); treeEdit((t) => midpointRoot(t), false); }}>Midpoint root</button>
             <hr />
-            <button onClick={exportNewick}>Save tree as Newick</button>
+            <button onClick={() => exportNewick(false)}>Save tree as Newick</button>
+            {hasNotes && <button onClick={() => exportNewick(true)}>Save tree as Newick with notes</button>}
+            <button onClick={() => { setMenu(null); setModal("source"); }}>Newick source…</button>
+            <hr />
+            <button onClick={() => { setMenu(null); setModal("ltt"); }}>Lineages through time…</button>
           </Menu>
           <button className="ps-btn" onClick={() => pickFile(".csv,.tsv,.txt", loadTableText)}>Load data</button>
           <Menu label="Examples" open={menu === "ex"} onToggle={() => setMenu(menu === "ex" ? null : "ex")}>
@@ -299,7 +354,12 @@ export default function Studio() {
             <button onClick={exportR}>R code (ggtree), to redraw this figure in R</button>
           </Menu>
         </div>
-        <a className="ps-classic" href="?classic">classic viewer</a>
+        <span className="ps-links">
+          <button type="button" className="ps-link" onClick={() => setModal("news")}>What's new</button>
+          <button type="button" className="ps-link" onClick={() => setModal("cite")}>Cite</button>
+          <button type="button" className="ps-link" onClick={() => setModal("feedback")}>Feedback</button>
+          <a className="ps-classic" href="?classic">classic viewer</a>
+        </span>
       </header>
 
       <div className="ps-main">
@@ -312,11 +372,12 @@ export default function Studio() {
           <div className="ps-panel">
             {tab === "figure" && <FigurePanel spec={spec} setSpec={setSpec} ctx={ctx} />}
             {tab === "layers" && <LayersPanel spec={spec} setSpec={setSpec} active={activeLayer} setActive={setActiveLayer} addLayer={addLayer} ctx={ctx} />}
-            {tab === "data" && <DataPanel doc={doc} setDoc={setDoc} fig={fig} onLoad={() => pickFile(".csv,.tsv,.txt", loadTableText)} clearAsr={() => asrCache.current.clear()} />}
+            {tab === "data" && <DataPanel doc={doc} setDoc={setDoc} fig={fig} onLoad={() => pickFile(".csv,.tsv,.txt", loadTableText)} clearAsr={() => asrCache.current.clear()} onEdit={() => setModal("table")} />}
           </div>
         </aside>
 
-        <section className="ps-canvas" ref={canvasRef} onClick={() => setSelected(null)}>
+        <section className="ps-canvas" ref={canvasRef} onClick={() => { setSelected(null); setMulti(new Set()); }}>
+          {focusId != null && <button type="button" className="ps-focus-back" onClick={(e) => { e.stopPropagation(); setFocusId(null); }}>↩ Full tree</button>}
           {fig?.error && <div className="ps-error">Couldn't draw the figure: {fig.error}</div>}
           {fig && !fig.error && (
             <div className="ps-page-wrap">
@@ -329,11 +390,18 @@ export default function Studio() {
                       onPointerDown={(e) => startDrag(e, sm)} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
                       onClick={(e) => e.stopPropagation()}><title>Drag to move</title></rect>
                   ))}
+                  {overlay.edges.map(([a, b], i) => <path key={"e" + i} className="ps-hit-path" d={edgePath(a, b)} />)}
+                  {overlay.marks.map(([id, cls]) => { const m = fig.nodeMeta.get(id); return m ? <circle key={cls + id} className={cls} cx={m.xy[0]} cy={m.xy[1]} r={Math.max(4, 7 / z)} /> : null; })}
+                  {[...fig.nodeMeta.entries()].filter(([, m]) => m.labelPoly).map(([id, m]) => (
+                    <polygon key={"l" + id} points={m.labelPoly.map((q) => q.join(",")).join(" ")} className={"ps-hit-label" + (id === selected ? " sel" : "")}
+                      onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}
+                      onClick={(e) => { e.stopPropagation(); clickNode(id, e); }} />
+                  ))}
                   {[...fig.nodeMeta.entries()].map(([id, m]) => (
                     <circle key={id} cx={m.xy[0]} cy={m.xy[1]} r={Math.max(3.5, 6 / z)}
                       className={"ps-hit-node" + (id === selected ? " sel" : "") + (m.tip ? " tip" : "")}
                       onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}
-                      onClick={(e) => { e.stopPropagation(); setSelected(id === selected ? null : id); }} />
+                      onClick={(e) => { e.stopPropagation(); clickNode(id, e); }} />
                   ))}
                 </svg>
                 {hover != null && fig.nodeMeta.get(hover) && (
@@ -354,13 +422,17 @@ export default function Studio() {
         </section>
 
         <aside className="ps-right" onClick={(e) => e.stopPropagation()}>
-          {selNode ? (
+          <SearchBox tree={doc.tree} query={query} setQuery={setQuery} onPick={(id, e) => clickNode(id, e)} />
+          {multi.size > 0 ? (
+            <MultiPanel tree={doc.tree} multi={multi} setMulti={setMulti} setSelected={setSelected} treeEdit={treeEdit} onClose={() => setMulti(new Set())} />
+          ) : selNode ? (
             <NodePanel key={selNode.id} node={selNode} doc={doc} spec={spec} setSpec={setSpec} addLayer={addLayer} treeEdit={treeEdit} guessName={guessName}
-              setSelected={setSelected} describe={describeNode} />
+              setSelected={setSelected} describe={describeNode} focus={() => setFocusId(selNode.id)} />
           ) : (
             <div className="ps-help">
               <h3>Edit by clicking</h3>
               <p>Click any node or tip on the figure to highlight, label, collapse, rotate or reroot it.</p>
+              <p><b>⇧+click</b> a second node to select the clade that joins them. <b>⌘/Ctrl+click</b> to build a group and see its phylogenetic diversity.</p>
               <p>Add labels, symbols, data tracks and time scales in <b>Layers</b>. Load a CSV with tip names in the first column in <b>Data</b>.</p>
               <p>Set the figure width in millimetres and fonts in points in <b>Figure</b>; exports come out at that size.</p>
               <p className="ps-dim">Ctrl/⌘ + scroll to zoom. Your work is kept in this browser; use Project → Save to keep a file.</p>
@@ -369,6 +441,13 @@ export default function Studio() {
         </aside>
       </div>
 
+      {modal === "ltt" && <LTTModal tree={fig && !fig.error && focusId != null ? findById(doc.tree, focusId) : doc.tree} onClose={() => setModal(null)} />}
+      {modal === "source" && <SourceModal tree={doc.tree} notes={doc.spec.notes?.items} onClose={() => setModal(null)} onApply={(t) => { setModal(null); loadTreeText(t, doc.name); }} />}
+      {modal === "cite" && <CiteModal onClose={() => setModal(null)} />}
+      {modal === "feedback" && <FeedbackModal onClose={() => setModal(null)} />}
+      {modal === "news" && <WhatsNewModal onClose={() => { localStorage.setItem("phyloscope2-seen-news", "1"); setModal(null); }} />}
+      {modal === "table" && doc.table && <DataTableModal table={doc.table} tree={doc.tree} onClose={() => setModal(null)}
+        onChange={(t, co) => { asrCache.current.clear(); setDoc((d) => ({ ...d, table: { ...t, columns: t.columns.map((c) => (c.name === t.key ? c : { ...c, type: detectType(t.rows.map((r) => r[c.name])) })) } }), co); }} />}
       {showPaste && <PasteDialog onClose={() => setShowPaste(false)} onLoad={(t) => { setShowPaste(false); loadTreeText(t, "pasted tree"); }} />}
       {trees && (
         <div className="ps-modal-bg" onClick={() => setTrees(null)}>
@@ -580,12 +659,17 @@ function SilhouetteCredits({ layers }) {
   );
 }
 
-function DataPanel({ doc, setDoc, fig, onLoad, clearAsr }) {
+function DataPanel({ doc, setDoc, fig, onLoad, clearAsr, onEdit }) {
   const t = doc.table;
+  const blank = () => {
+    const rows = []; (function rec(n) { if (!n.children?.length) rows.push({ tip: n.name }); else n.children.forEach(rec); })(doc.tree);
+    setDoc((d) => ({ ...d, table: { name: "data", key: "tip", columns: [{ name: "tip", type: "key" }], rows } }));
+    onEdit();
+  };
   if (!t) return (
     <div>
       <p>Load a CSV or TSV with tip labels in the first column and one trait per column.</p>
-      <button className="ps-btn primary" onClick={onLoad}>Load data table</button>
+      <div className="ps-actions row"><button className="ps-btn primary" onClick={onLoad}>Load data table</button><button className="ps-btn" onClick={blank}>Start a blank table</button></div>
       <p className="ps-note">Numbers become continuous scales; text becomes categories. Missing values can be blank or NA. Matching ignores case and treats spaces and underscores alike.</p>
     </div>
   );
@@ -605,6 +689,7 @@ function DataPanel({ doc, setDoc, fig, onLoad, clearAsr }) {
       <div className="ps-data-head">
         <b>{t.name || "data"}</b>
         <span className="ps-dim">{t.rows.length} rows</span>
+        <button className="ps-mini" onClick={onEdit}>edit table</button>
         <button className="ps-mini" onClick={onLoad}>replace</button>
         <button className="ps-mini" onClick={() => download((t.name || "data").replace(/\.[^.]+$/, "") + "-edited.csv", toCSV(t), "text/csv")}>save CSV</button>
         <button className="ps-mini" onClick={() => setDoc((d) => ({ ...d, table: null }))}>remove</button>
@@ -691,7 +776,7 @@ function ColumnCard({ col, table, sc, setScale, setType, rename }) {
   );
 }
 
-function NodePanel({ node, doc, spec, setSpec, addLayer, treeEdit, guessName, setSelected, describe }) {
+function NodePanel({ node, doc, spec, setSpec, addLayer, treeEdit, guessName, setSelected, describe, focus }) {
   const tip = isTip(node);
   const tips = tip ? [node] : descendantTips(node);
   const isCollapsed = spec.collapsed?.[node.id];
@@ -706,6 +791,10 @@ function NodePanel({ node, doc, spec, setSpec, addLayer, treeEdit, guessName, se
       <dl className="ps-dl">
         {node.length != null && <><dt>Branch length</dt><dd>{+node.length.toPrecision(4)}</dd></>}
         {support != null && <><dt>Support</dt><dd>{support}</dd></>}
+        {!tip && <><dt>Tips in clade</dt><dd>{tips.length}</dd></>}
+        {!tip && hasLengths(doc.tree) && <><dt>Node height</dt><dd>{+nodeHeight(node).toPrecision(5)}</dd></>}
+        {!tip && hasLengths(doc.tree) && <><dt>Phylogenetic diversity</dt><dd>{+cladePD(node).toPrecision(5)}</dd></>}
+        {!tip && hasLengths(doc.tree) && <><dt>PD incl. root path</dt><dd>{+(cladePD(node) + rootPath(doc.tree, node.id)).toPrecision(5)}</dd></>}
         {anns.slice(0, 6).map(([k, v]) => <div key={k} className="ps-dl-row"><dt>{k}</dt><dd>{Array.isArray(v) ? `${v.map((x) => +Number(x).toPrecision(4)).join(" – ")}` : String(v)}</dd></div>)}
       </dl>
       {tip ? (
@@ -731,10 +820,14 @@ function NodePanel({ node, doc, spec, setSpec, addLayer, treeEdit, guessName, se
           {isCollapsed && <Row label="Triangle fill"><Color value={isCollapsed.fill || "#BDBDBD"} onChange={(v) => setSpec((s) => ({ ...s, collapsed: { ...s.collapsed, [node.id]: { ...s.collapsed[node.id], fill: v } } }), "collf:" + node.id)} /></Row>}
           <button className="ps-btn" onClick={() => treeEdit((t) => rotate(t, node.id))}>Rotate (swap children)</button>
           <button className="ps-btn" onClick={() => treeEdit((t) => reroot(t, node.id, 0.5), false)}>Reroot on this branch</button>
+          <button className="ps-btn" onClick={focus} title="Show only this clade; the tree itself is unchanged">Focus on this clade</button>
           <button className="ps-btn" onClick={() => treeEdit((t) => extract(t, node.id), false)}>Keep only this clade</button>
+          <button className="ps-btn danger" onClick={() => treeEdit((t) => dropTips(t, tips.map((x) => x.name)), false)}>Delete clade</button>
           <Row label="Scale clade spacing" hint="Make this clade take more or less vertical space"><Num value={scale} step={0.05} min={0.1} max={5} onChange={(v) => setSpec((s) => ({ ...s, scaled: { ...s.scaled, [node.id]: v || 1 } }), "scale:" + node.id)} /></Row>
         </div>
       )}
+      <NoteEditor key={"note" + node.id} node={node} spec={spec} setSpec={setSpec} />
+      {Object.keys(spec.notes?.items || {}).length > 0 && <Row label="Show notes on the figure"><Bool value={spec.notes?.show !== false} onChange={(v) => setSpec((s) => ({ ...s, notes: { ...(s.notes || { items: {} }), show: v } }))} /></Row>}
       <button className="ps-link" onClick={() => setSelected(null)}>Clear selection</button>
       {!tip && <p className="ps-dim">Reroot and “Keep only” change the tree itself; Undo reverses them.</p>}
       {doc.table && tip && <TipData doc={doc} name={node.name} />}

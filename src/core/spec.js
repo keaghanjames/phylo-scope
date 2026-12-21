@@ -45,6 +45,7 @@ export function defaultSpec() {
     scaled: {}, // nodeId -> factor
     scales: {}, // column -> { palette, reverse, min, max, levels, colors }
     legend: { show: true, position: "right", fontSize: null },
+    notes: { show: true, items: {} }, // nodeId -> { text, color }
     layers: [makeLayer("tipLabels")],
   };
 }

@@ -47,7 +47,7 @@ export function parseDelimited(text) {
   return { key: headers[0], columns, rows: records };
 }
 
-function detectType(values) {
+export function detectType(values) {
   const v = values.filter((x) => x != null);
   if (!v.length) return "discrete";
   const allNum = v.every((x) => !isNaN(Number(x)));
