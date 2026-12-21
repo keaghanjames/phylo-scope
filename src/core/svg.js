@@ -30,7 +30,9 @@ export function sceneToSVG(fig, opts = {}) {
   const o = { pretty: true, interactive: false, ...opts };
   const w = Math.round(fig.width * 100) / 100, h = Math.round(fig.height * 100) / 100;
   const head = `<?xml version="1.0" encoding="UTF-8"?>\n`;
-  const open = `<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="${w}pt" height="${h}pt" viewBox="0 0 ${w} ${h}">\n`;
+  const sw = o.displayWidth != null ? `${Math.round(o.displayWidth)}` : `${w}pt`;
+  const sh = o.displayHeight != null ? `${Math.round(o.displayHeight)}` : `${h}pt`;
+  const open = `<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="${sw}" height="${sh}" viewBox="0 0 ${w} ${h}">\n`;
   const meta = `  <title>${esc(o.title || "phyloScope figure")}</title>\n  <desc>Made with phyloScope 2.0. 1 unit = 1 pt. Text is live text in a PDF standard font.</desc>\n`;
   return (o.standalone === false ? "" : head) + open + meta + node(fig.scene, 1, o) + "</svg>\n";
 }

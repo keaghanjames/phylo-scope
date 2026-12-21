@@ -1,0 +1,640 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { parseTreeText } from "../core/io/nexus.js";
+import { toNewick } from "../core/io/newick.js";
+import { parseDelimited, toCSV } from "../core/io/table.js";
+import { assignIds, ladderize, rotate, reroot, midpointRoot, extract, dropTips, findById, descendantTips, isTip, tipNames, annotationKeys, supportOf, countTips } from "../core/tree.js";
+import { renderFigure } from "../core/render.js";
+import { sceneToSVG } from "../core/svg.js";
+import { sceneToPDF } from "../core/pdf.js";
+import { defaultSpec, makeLayer, LAYER_TYPES } from "../core/spec.js";
+import { EXAMPLES, presetSpec } from "../core/presets.js";
+import { SEQUENTIAL, QUALITATIVE, makeColorScale } from "../core/scales.js";
+import { LAYER_GROUPS } from "./schemas.js";
+import LayerInspector from "./LayerInspector.jsx";
+import { Row, Num, Bool, Select, Color, Section, Text } from "./Fields.jsx";
+import "./studio.css";
+
+const BASE = import.meta.env.BASE_URL;
+const STORE_KEY = "phyloscope2-project";
+
+// ------------------------------------------------------------ document state + history
+function docReducer(state, action) {
+  switch (action.type) {
+    case "set": {
+      const next = typeof action.fn === "function" ? action.fn(state.doc) : action.fn;
+      if (next === state.doc) return state;
+      const past = action.coalesce && state.lastKey === action.coalesce ? state.past : [...state.past, state.doc].slice(-80);
+      return { doc: next, past, future: [], lastKey: action.coalesce || null };
+    }
+    case "reset": return { doc: action.doc, past: [], future: [], lastKey: null };
+    case "undo": if (!state.past.length) return state;
+      return { doc: state.past[state.past.length - 1], past: state.past.slice(0, -1), future: [state.doc, ...state.future], lastKey: null };
+    case "redo": if (!state.future.length) return state;
+      return { doc: state.future[0], past: [...state.past, state.doc], future: state.future.slice(1), lastKey: null };
+    default: return state;
+  }
+}
+
+function loadStored() {
+  try { const s = localStorage.getItem(STORE_KEY); return s ? JSON.parse(s) : null; } catch { return null; }
+}
+
+function download(name, data, type) {
+  const blob = data instanceof Blob ? data : new Blob([data], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 500);
+}
+
+const commonGenus = (names) => {
+  const g = names.map((n) => String(n).split(/[_\s]/)[0]);
+  return g.length && g.every((x) => x === g[0]) ? g[0] : null;
+};
+
+export default function Studio() {
+  const [st, dispatch] = useReducer(docReducer, null, () => ({ doc: loadStored()?.doc || null, past: [], future: [], lastKey: null }));
+  const doc = st.doc; // { tree, table, spec, name }
+  const [selected, setSelected] = useState(null);
+  const [hover, setHover] = useState(null);
+  const [tab, setTab] = useState("layers");
+  const [activeLayer, setActiveLayer] = useState(null);
+  const [zoom, setZoom] = useState(null); // null = fit
+  const [msg, setMsg] = useState(null);
+  const [showPaste, setShowPaste] = useState(false);
+  const [menu, setMenu] = useState(null);
+  const [trees, setTrees] = useState(null); // multiple trees from one file
+  const canvasRef = useRef(null);
+  const [asrStore] = useState(() => ({ current: new Map() })); // cache of ancestral-state fits, reset when tree/data change
+  const asrCache = asrStore;
+  const [canvasSize, setCanvasSize] = useState({ w: 900, h: 700 });
+  useEffect(() => {
+    const el = canvasRef.current; if (!el) return;
+    const ro = new ResizeObserver(([e]) => setCanvasSize({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [doc == null]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const setDoc = useCallback((fn, coalesce) => dispatch({ type: "set", fn, coalesce }), []);
+  const setSpec = useCallback((fn, coalesce) => setDoc((d) => ({ ...d, spec: typeof fn === "function" ? fn(d.spec) : fn }), coalesce), [setDoc]);
+
+  // autosave
+  useEffect(() => {
+    if (!doc) return;
+    const t = setTimeout(() => { try { localStorage.setItem(STORE_KEY, JSON.stringify({ doc })); } catch { /* quota */ } }, 400);
+    return () => clearTimeout(t);
+  }, [doc]);
+
+  // keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e) => {
+      if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); dispatch({ type: e.shiftKey ? "redo" : "undo" }); }
+      else if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); dispatch({ type: "redo" }); }
+      else if (e.key === "Escape") { setSelected(null); setMenu(null); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const flash = (text, kind = "info") => { setMsg({ text, kind }); setTimeout(() => setMsg((m) => (m && m.text === text ? null : m)), 5000); };
+
+  // ------------------------------------------------------------ figure
+  const fig = useMemo(() => {
+    if (!doc?.tree) return null;
+    try { return renderFigure({ tree: doc.tree, table: doc.table, spec: doc.spec, asrCache: asrCache.current }); }
+    catch (e) { console.error(e); return { error: e.message }; }
+  }, [doc, asrCache]);
+
+  const fitZoom = useMemo(() => {
+    if (!fig || fig.error) return 1;
+    return Math.max(0.2, Math.min((canvasSize.w - 60) / fig.width, (canvasSize.h - 100) / fig.height, 3));
+  }, [fig, canvasSize]);
+  const z = zoom ?? fitZoom;
+
+  const svgString = useMemo(() => (fig && !fig.error ? sceneToSVG(fig, { pretty: false, displayWidth: fig.width * z, displayHeight: fig.height * z, standalone: false }) : ""), [fig, z]);
+
+  // ------------------------------------------------------------ loading
+  function loadTreeText(text, name) {
+    let parsed;
+    try { parsed = parseTreeText(text); } catch (e) { flash("Couldn't read that tree: " + e.message, "error"); return; }
+    if (!parsed.length) { flash("No tree found in that file.", "error"); return; }
+    if (parsed.length > 1) { setTrees({ list: parsed, name }); }
+    applyTree(parsed[0].tree, name);
+  }
+  function applyTree(tree0, name) {
+    const tree = assignIds(ladderize(assignIds(tree0)));
+    setSelected(null); asrCache.current.clear();
+    if (doc) setDoc((d) => ({ ...d, tree, name: name || d.name, spec: { ...d.spec, collapsed: {}, scaled: {}, layers: d.spec.layers.map((l) => ("nodeId" in l ? { ...l, nodeId: null } : l)) } }));
+    else dispatch({ type: "reset", doc: { tree, table: null, spec: defaultSpec(), name: name || "tree" } });
+    flash(`Loaded ${countTips(tree)} tips.`);
+  }
+  function loadTableText(text, name) {
+    let t;
+    try { t = parseDelimited(text); } catch (e) { flash("Couldn't read that table: " + e.message, "error"); return; }
+    asrCache.current.clear();
+    setDoc((d) => ({ ...d, table: { ...t, name } }));
+    setTab("data");
+  }
+  async function pickFile(accept, cb) {
+    const inp = document.createElement("input"); inp.type = "file"; inp.accept = accept;
+    inp.onchange = async () => { const f = inp.files[0]; if (f) cb(await f.text(), f.name); };
+    inp.click();
+  }
+  async function loadExample(ex) {
+    setMenu(null);
+    try {
+      const tt = await (await fetch(BASE + "examples/" + ex.tree)).text();
+      const tree = assignIds(ladderize(assignIds(parseTreeText(tt)[0].tree)));
+      const table = ex.data ? { ...parseDelimited(await (await fetch(BASE + "examples/" + ex.data)).text()), name: ex.data } : null;
+      asrCache.current.clear(); setSelected(null); setActiveLayer(null); setZoom(null);
+      dispatch({ type: "set", fn: { tree, table, spec: presetSpec(ex.id, tree), name: ex.id } });
+    } catch (e) { flash("Couldn't load the example: " + e.message, "error"); }
+  }
+  function saveProject() {
+    download((doc.name || "figure").replace(/\.[^.]+$/, "") + ".phyloscope.json", JSON.stringify({ app: "phyloScope", version: 2, doc }, null, 1), "application/json");
+  }
+  function openProject() {
+    pickFile(".json", (text) => {
+      try {
+        const j = JSON.parse(text);
+        if (!j.doc?.tree || !j.doc?.spec) throw new Error("not a phyloScope project");
+        asrCache.current.clear(); setSelected(null);
+        dispatch({ type: "set", fn: { ...j.doc, spec: { ...defaultSpec(), ...j.doc.spec } } });
+      } catch (e) { flash("Couldn't open project: " + e.message, "error"); }
+    });
+  }
+
+  // ------------------------------------------------------------ export
+  const base = (doc?.name || "figure").replace(/\.[^.]+$/, "");
+  function exportSVG() { download(base + ".svg", sceneToSVG(fig, { title: base }), "image/svg+xml"); setMenu(null); }
+  function exportPDF() { sceneToPDF(fig).save(base + ".pdf"); setMenu(null); }
+  function exportPNG(dpi) {
+    setMenu(null);
+    const svg = sceneToSVG(fig, { title: base });
+    const img = new Image();
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+    img.onload = () => {
+      const s = dpi / 72; const c = document.createElement("canvas");
+      c.width = Math.round(fig.width * s); c.height = Math.round(fig.height * s);
+      const ctx = c.getContext("2d"); ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob((b) => download(`${base}-${dpi}dpi.png`, b), "image/png");
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  }
+  function exportNewick() { download(base + ".nwk", toNewick(doc.tree), "text/plain"); setMenu(null); }
+
+  // ------------------------------------------------------------ node actions
+  const selNode = doc?.tree && selected != null ? findById(doc.tree, selected) : null;
+  const describeNode = (id) => {
+    if (id == null || !doc?.tree) return "none";
+    const n = findById(doc.tree, id); if (!n) return "missing";
+    if (isTip(n)) return n.name;
+    const t = descendantTips(n);
+    return `${t.length} tips (${t[0].name.replace(/_/g, " ")} … ${t[t.length - 1].name.replace(/_/g, " ")})`;
+  };
+  function addLayer(type, props = {}) {
+    const l = makeLayer(type, props);
+    setSpec((s) => ({ ...s, layers: [...s.layers, l] }));
+    setActiveLayer(l.id); setTab("layers"); setMenu(null);
+    return l;
+  }
+  const guessName = (n) => commonGenus(descendantTips(n).map((t) => t.name)) || "Clade";
+  const treeEdit = (fn, keepSel = true) => { asrCache.current.clear(); setDoc((d) => ({ ...d, tree: assignIds(fn(d.tree)) })); if (!keepSel) setSelected(null); };
+
+  // ------------------------------------------------------------ canvas interaction
+  const onWheel = (e) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    setZoom((zz) => Math.max(0.1, Math.min(8, (zz ?? fitZoom) * (e.deltaY < 0 ? 1.1 : 1 / 1.1))));
+  };
+  useEffect(() => {
+    const el = canvasRef.current; if (!el) return;
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  });
+
+  const ctx = useMemo(() => ({
+    columns: doc?.table ? doc.table.columns.filter((c) => c.type !== "key") : [],
+    annotationKeys: doc?.tree ? annotationKeys(doc.tree) : [],
+    tipNames: doc?.tree ? tipNames(doc.tree) : [],
+    selected, describeNode,
+  }), [doc, selected]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ------------------------------------------------------------ render
+  if (!doc) return <Welcome onExample={loadExample} onOpen={() => pickFile(".nwk,.tre,.tree,.nex,.nexus,.nxs,.txt", loadTreeText)} onPaste={() => setShowPaste(true)} showPaste={showPaste} setShowPaste={setShowPaste} loadTreeText={loadTreeText} msg={msg} onProject={openProject} />;
+
+  const spec = doc.spec;
+  return (
+    <div className="ps-app" onClick={() => setMenu(null)}>
+      <header className="ps-top" onClick={(e) => e.stopPropagation()}>
+        <div className="ps-brand"><img src={BASE + "favicon.svg"} alt="" /><span>phyloScope</span><em>2.0</em></div>
+        <div className="ps-toolbar">
+          <Menu label="Tree" open={menu === "tree"} onToggle={() => setMenu(menu === "tree" ? null : "tree")}>
+            <button onClick={() => { setMenu(null); pickFile(".nwk,.tre,.tree,.nex,.nexus,.nxs,.txt", loadTreeText); }}>Open tree file…</button>
+            <button onClick={() => { setMenu(null); setShowPaste(true); }}>Paste Newick / NEXUS…</button>
+            <hr />
+            <button onClick={() => { setMenu(null); treeEdit((t) => ladderize(t, true)); }}>Ladderize (small clades up)</button>
+            <button onClick={() => { setMenu(null); treeEdit((t) => ladderize(t, false)); }}>Ladderize (large clades up)</button>
+            <button onClick={() => { setMenu(null); treeEdit((t) => midpointRoot(t), false); }}>Midpoint root</button>
+            <hr />
+            <button onClick={exportNewick}>Save tree as Newick</button>
+          </Menu>
+          <button className="ps-btn" onClick={() => pickFile(".csv,.tsv,.txt", loadTableText)}>Load data</button>
+          <Menu label="Examples" open={menu === "ex"} onToggle={() => setMenu(menu === "ex" ? null : "ex")}>
+            {EXAMPLES.map((ex) => <button key={ex.id} onClick={() => loadExample(ex)}>{ex.name}</button>)}
+          </Menu>
+          <span className="ps-sep" />
+          <button className="ps-btn" disabled={!st.past.length} onClick={() => dispatch({ type: "undo" })} title="Undo (Ctrl/⌘ Z)">↶ Undo</button>
+          <button className="ps-btn" disabled={!st.future.length} onClick={() => dispatch({ type: "redo" })} title="Redo (Ctrl/⌘ Shift Z)">↷ Redo</button>
+          <span className="ps-sep" />
+          <Menu label="Project" open={menu === "proj"} onToggle={() => setMenu(menu === "proj" ? null : "proj")}>
+            <button onClick={() => { setMenu(null); saveProject(); }}>Save project file</button>
+            <button onClick={() => { setMenu(null); openProject(); }}>Open project file…</button>
+            <hr />
+            <button onClick={() => { setMenu(null); if (confirm("Start over? Unsaved changes to this figure will be lost.")) { localStorage.removeItem(STORE_KEY); dispatch({ type: "reset", doc: null }); } }}>New figure</button>
+          </Menu>
+          <Menu label="Export" primary open={menu === "exp"} onToggle={() => setMenu(menu === "exp" ? null : "exp")} disabled={!fig || fig.error}>
+            <button onClick={exportSVG}>SVG (vector, for Illustrator / Inkscape)</button>
+            <button onClick={exportPDF}>PDF (vector)</button>
+            <hr />
+            <button onClick={() => exportPNG(300)}>PNG 300 dpi</button>
+            <button onClick={() => exportPNG(600)}>PNG 600 dpi</button>
+          </Menu>
+        </div>
+        <a className="ps-classic" href="?classic">classic viewer</a>
+      </header>
+
+      <div className="ps-main">
+        <aside className="ps-left" onClick={(e) => e.stopPropagation()}>
+          <nav className="ps-tabs">
+            {[["figure", "Figure"], ["layers", "Layers"], ["data", "Data"]].map(([k, l]) => (
+              <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>
+            ))}
+          </nav>
+          <div className="ps-panel">
+            {tab === "figure" && <FigurePanel spec={spec} setSpec={setSpec} ctx={ctx} />}
+            {tab === "layers" && <LayersPanel spec={spec} setSpec={setSpec} active={activeLayer} setActive={setActiveLayer} addLayer={addLayer} ctx={ctx} />}
+            {tab === "data" && <DataPanel doc={doc} setDoc={setDoc} fig={fig} onLoad={() => pickFile(".csv,.tsv,.txt", loadTableText)} clearAsr={() => asrCache.current.clear()} />}
+          </div>
+        </aside>
+
+        <section className="ps-canvas" ref={canvasRef} onClick={() => setSelected(null)}>
+          {fig?.error && <div className="ps-error">Couldn't draw the figure: {fig.error}</div>}
+          {fig && !fig.error && (
+            <div className="ps-page-wrap">
+              <div className="ps-page" style={{ width: fig.width * z, height: fig.height * z }}>
+                <div className="ps-svg" dangerouslySetInnerHTML={{ __html: svgString }} />
+                <svg className="ps-hit" width={fig.width * z} height={fig.height * z} viewBox={`0 0 ${fig.width} ${fig.height}`}>
+                  {[...fig.nodeMeta.entries()].map(([id, m]) => (
+                    <circle key={id} cx={m.xy[0]} cy={m.xy[1]} r={Math.max(3.5, 6 / z)}
+                      className={"ps-hit-node" + (id === selected ? " sel" : "") + (m.tip ? " tip" : "")}
+                      onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}
+                      onClick={(e) => { e.stopPropagation(); setSelected(id === selected ? null : id); }} />
+                  ))}
+                </svg>
+                {hover != null && fig.nodeMeta.get(hover) && (
+                  <div className="ps-tip" style={{ left: fig.nodeMeta.get(hover).xy[0] * z + 10, top: fig.nodeMeta.get(hover).xy[1] * z - 10 }}>{describeNode(hover)}</div>
+                )}
+              </div>
+            </div>
+          )}
+          <div className="ps-zoom" onClick={(e) => e.stopPropagation()}>
+            <button onClick={() => setZoom(Math.max(0.1, z / 1.25))}>−</button>
+            <span>{Math.round(z * 100 * (96 / 72))}%</span>
+            <button onClick={() => setZoom(Math.min(8, z * 1.25))}>+</button>
+            <button onClick={() => setZoom(null)}>Fit</button>
+            <button onClick={() => setZoom(1)} title="Show at physical size">1:1</button>
+            {fig && !fig.error && <span className="ps-dim">{(fig.width / 72 * 25.4).toFixed(0)} × {(fig.height / 72 * 25.4).toFixed(0)} mm</span>}
+          </div>
+          {msg && <div className={"ps-toast " + msg.kind}>{msg.text}</div>}
+        </section>
+
+        <aside className="ps-right" onClick={(e) => e.stopPropagation()}>
+          {selNode ? (
+            <NodePanel key={selNode.id} node={selNode} doc={doc} spec={spec} setSpec={setSpec} addLayer={addLayer} treeEdit={treeEdit} guessName={guessName}
+              setSelected={setSelected} describe={describeNode} />
+          ) : (
+            <div className="ps-help">
+              <h3>Edit by clicking</h3>
+              <p>Click any node or tip on the figure to highlight, label, collapse, rotate or reroot it.</p>
+              <p>Add labels, symbols, data tracks and time scales in <b>Layers</b>. Load a CSV with tip names in the first column in <b>Data</b>.</p>
+              <p>Set the figure width in millimetres and fonts in points in <b>Figure</b>; exports come out at that size.</p>
+              <p className="ps-dim">Ctrl/⌘ + scroll to zoom. Your work is kept in this browser; use Project → Save to keep a file.</p>
+            </div>
+          )}
+        </aside>
+      </div>
+
+      {showPaste && <PasteDialog onClose={() => setShowPaste(false)} onLoad={(t) => { setShowPaste(false); loadTreeText(t, "pasted tree"); }} />}
+      {trees && (
+        <div className="ps-modal-bg" onClick={() => setTrees(null)}>
+          <div className="ps-modal" onClick={(e) => e.stopPropagation()}>
+            <h3>{trees.list.length} trees in {trees.name}</h3>
+            <p>Showing the first. Pick another:</p>
+            <div className="ps-tree-list">{trees.list.map((t, i) => <button key={i} onClick={() => { applyTree(t.tree, trees.name); setTrees(null); }}>{t.name}</button>)}</div>
+            <button className="ps-btn" onClick={() => setTrees(null)}>Keep the first</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ pieces
+function Menu({ label, open, onToggle, children, primary, disabled }) {
+  return (
+    <span className="ps-menu">
+      <button className={"ps-btn" + (primary ? " primary" : "")} disabled={disabled} onClick={(e) => { e.stopPropagation(); onToggle(); }}>{label} ▾</button>
+      {open && <div className="ps-menu-pop" onClick={(e) => e.stopPropagation()}>{children}</div>}
+    </span>
+  );
+}
+
+function PasteDialog({ onClose, onLoad }) {
+  const [t, setT] = useState("");
+  return (
+    <div className="ps-modal-bg" onClick={onClose}>
+      <div className="ps-modal" onClick={(e) => e.stopPropagation()}>
+        <h3>Paste a tree</h3>
+        <textarea autoFocus value={t} onChange={(e) => setT(e.target.value)} placeholder="((A:1,B:1)90:2,C:3); or a whole NEXUS file" />
+        <div className="ps-modal-actions"><button className="ps-btn" onClick={onClose}>Cancel</button><button className="ps-btn primary" disabled={!t.trim()} onClick={() => onLoad(t)}>Load</button></div>
+      </div>
+    </div>
+  );
+}
+
+function Welcome({ onExample, onOpen, onPaste, showPaste, setShowPaste, loadTreeText, msg, onProject }) {
+  return (
+    <div className="ps-welcome">
+      <div className="ps-welcome-card">
+        <div className="ps-brand big"><img src={BASE + "favicon.svg"} alt="" /><span>phyloScope</span><em>2.0</em></div>
+        <p className="ps-lede">Publication-quality phylogeny figures in your browser. Exports editable SVG and PDF.</p>
+        <div className="ps-welcome-actions">
+          <button className="ps-btn primary" onClick={onOpen}>Open a tree file</button>
+          <button className="ps-btn" onClick={onPaste}>Paste Newick / NEXUS</button>
+          <button className="ps-btn" onClick={onProject}>Open a project</button>
+        </div>
+        <h4>Or start from an example (simulated data)</h4>
+        <div className="ps-examples">{EXAMPLES.map((ex) => <button key={ex.id} onClick={() => onExample(ex)}>{ex.name}</button>)}</div>
+        <p className="ps-dim">Nothing is uploaded: trees and data stay in this browser. <a href="?classic">Classic viewer</a></p>
+        {msg && <div className={"ps-toast static " + msg.kind}>{msg.text}</div>}
+      </div>
+      {showPaste && <PasteDialog onClose={() => setShowPaste(false)} onLoad={(t) => { setShowPaste(false); loadTreeText(t, "pasted tree"); }} />}
+    </div>
+  );
+}
+
+function FigurePanel({ spec, setSpec, ctx }) {
+  const set = (path, v) => setSpec((s) => {
+    const n = structuredClone(s); let o = n; const ks = path.split(".");
+    ks.slice(0, -1).forEach((k) => { o = o[k]; }); o[ks[ks.length - 1]] = v; return n;
+  }, path);
+  const lay = spec.layout; const br = spec.branches;
+  const polar = lay.type === "circular" || lay.type === "fan";
+  const unrooted = lay.type === "unrooted" || lay.type === "daylight";
+  return (
+    <div>
+      <Section title="Page">
+        <Row label="Width (mm)" hint="85 mm ≈ single column, 180 mm ≈ double column"><Num value={spec.page.widthMM} onChange={(v) => set("page.widthMM", v || 180)} step={5} /></Row>
+        <div className="ps-presets">{[[85, "1 col"], [120, "1.5 col"], [180, "2 col"]].map(([w, l]) => <button key={w} className="ps-mini" onClick={() => set("page.widthMM", w)}>{l}</button>)}</div>
+        <Row label="Height (mm)"><Num value={spec.page.heightMM} onChange={(v) => set("page.heightMM", v)} placeholder="auto" step={5} /></Row>
+        <Row label="Margin (pt)"><Num value={spec.page.margin} onChange={(v) => set("page.margin", v ?? 0)} /></Row>
+        <Row label="Background"><Color value={spec.page.background} onChange={(v) => set("page.background", v)} allowNone /></Row>
+        <Row label="Font"><Select value={spec.font.family} onChange={(v) => set("font.family", v)} options={["Helvetica", "Times", "Courier"]} /></Row>
+        <Row label="Base font size (pt)"><Num value={spec.font.size} onChange={(v) => set("font.size", v || 7)} step={0.5} /></Row>
+      </Section>
+      <Section title="Layout">
+        <div className="ps-layout-grid">
+          {[["rectangular", "Rectangular"], ["roundrect", "Rounded"], ["slanted", "Slanted"], ["ellipse", "Curved"], ["circular", "Circular"], ["fan", "Fan"], ["unrooted", "Unrooted"], ["daylight", "Daylight"]].map(([k, l]) => (
+            <button key={k} className={lay.type === k ? "on" : ""} onClick={() => set("layout.type", k)}><LayoutIcon type={k} />{l}</button>
+          ))}
+        </div>
+        {!polar && !unrooted && <Row label="Root on the"><Select value={lay.direction} onChange={(v) => set("layout.direction", v)} options={[["right", "Left (tips right)"], ["left", "Right (tips left)"], ["down", "Top (tips down)"], ["up", "Bottom (tips up)"]]} /></Row>}
+        <Row label="Branch lengths"><Select value={lay.branchLengths} onChange={(v) => set("layout.branchLengths", v)} options={[["lengths", "Use branch lengths"], ["cladogram", "Cladogram (tips aligned)"]]} /></Row>
+        {lay.type === "fan" && <Row label="Opening (°)"><Num value={lay.openAngle} onChange={(v) => set("layout.openAngle", v ?? 0)} step={5} min={0} max={340} /></Row>}
+        {polar && <Row label="Rotation (°)"><Num value={lay.rotation} onChange={(v) => set("layout.rotation", v ?? 0)} step={5} /></Row>}
+        {polar && <Row label="Empty centre (0–0.8)"><Num value={lay.innerRadius} onChange={(v) => set("layout.innerRadius", Math.max(0, Math.min(0.8, v ?? 0)))} step={0.05} /></Row>}
+        {lay.type === "roundrect" && <Row label="Corner radius (pt)"><Num value={lay.cornerRadius} onChange={(v) => set("layout.cornerRadius", v ?? 0)} /></Row>}
+        {lay.type === "daylight" && <Row label="Daylight passes"><Num value={lay.daylight} onChange={(v) => set("layout.daylight", v ?? 0)} /></Row>}
+        {!polar && !unrooted && <Row label="Tip spacing (pt)"><Num value={lay.tipSpacing} onChange={(v) => set("layout.tipSpacing", v)} placeholder="auto" step={0.5} /></Row>}
+        <Row label="Draw root edge"><Bool value={lay.rootEdge} onChange={(v) => set("layout.rootEdge", v)} /></Row>
+        <Row label="Collapsed clade size (tips)"><Num value={lay.collapseSlots} onChange={(v) => set("layout.collapseSlots", v || 2)} step={0.5} /></Row>
+      </Section>
+      <Section title="Branches">
+        <Row label="Width (pt)"><Num value={br.width} onChange={(v) => set("branches.width", v ?? 0.5)} step={0.1} /></Row>
+        <Row label="Colour"><Color value={br.color} onChange={(v) => set("branches.color", v)} /></Row>
+        <Row label="Line ends"><Select value={br.lineCap} onChange={(v) => set("branches.lineCap", v)} options={["butt", "round", "square"]} /></Row>
+        <Row label="Colour branches by"><Select value={br.colorMode} onChange={(v) => set("branches.colorMode", v)} options={[["single", "Nothing (single colour)"], ["asr", "Reconstructed trait"], ["annotation", "Node annotation"]]} /></Row>
+        {br.colorMode === "asr" && <Row label="Trait"><Select value={br.colorColumn} onChange={(v) => set("branches.colorColumn", v)} options={[["", "—"], ...ctx.columns.map((c) => [c.name, c.name])]} /></Row>}
+        {br.colorMode === "asr" && ctx.columns.find((c) => c.name === br.colorColumn)?.type === "discrete" && <Row label="Discrete style"><Select value={br.discreteStyle} onChange={(v) => set("branches.discreteStyle", v)} options={[["child", "State at descendant node"], ["split", "Change at branch midpoint"]]} /></Row>}
+        {br.colorMode === "annotation" && <Row label="Annotation"><Select value={br.colorAnnotation} onChange={(v) => set("branches.colorAnnotation", v)} options={[["", "—"], ...ctx.annotationKeys.map((k) => [k, k])]} /></Row>}
+        <Row label="Dash low-support branches"><Bool value={br.lowSupport.enabled} onChange={(v) => set("branches.lowSupport.enabled", v)} /></Row>
+        {br.lowSupport.enabled && <Row label="Support below"><Num value={br.lowSupport.threshold} onChange={(v) => set("branches.lowSupport.threshold", v ?? 0.7)} step={0.05} /></Row>}
+        {br.lowSupport.enabled && <Row label="Support from"><Select value={br.lowSupport.key} onChange={(v) => set("branches.lowSupport.key", v)} options={[["auto", "Automatic"], ["label", "Internal node labels"], ...ctx.annotationKeys.map((k) => [k, k])]} /></Row>}
+        {br.colorMode === "asr" && <p className="ps-note">Ancestral states are estimated in the browser: maximum likelihood under Brownian motion for numeric traits, and marginal probabilities under an equal-rates Mk model for categories.</p>}
+      </Section>
+      <Section title="Legend">
+        <Row label="Show legends"><Bool value={spec.legend.show} onChange={(v) => set("legend.show", v)} /></Row>
+        <Row label="Position"><Select value={spec.legend.position} onChange={(v) => set("legend.position", v)} options={[["right", "Right"], ["bottom", "Bottom"]]} /></Row>
+        <Row label="Font size (pt)"><Num value={spec.legend.fontSize} onChange={(v) => set("legend.fontSize", v)} placeholder="figure default" step={0.5} /></Row>
+      </Section>
+    </div>
+  );
+}
+
+function LayoutIcon({ type }) {
+  const p = {
+    rectangular: "M2 12H6M6 5V19M6 5H20M6 19H14M14 15V23M14 15H22M14 23H22",
+    roundrect: "M2 12H4Q6 12 6 10V7Q6 5 8 5H20M6 14V17Q6 19 8 19H14M14 17V21Q14 23 16 23H22M14 17Q14 15 16 15H22",
+    slanted: "M2 12L20 5M2 12L14 19L22 15M14 19L22 23",
+    ellipse: "M2 12Q2 5 20 5M2 12Q2 19 14 19Q14 15 22 15M14 19Q14 23 22 23",
+    circular: "M12 13A6 6 0 1 1 11.9 13M12 13L12 3M12 13L20 18M12 13L4 18",
+    fan: "M4 20L12 10L20 20M12 10L12 2",
+    unrooted: "M12 12L4 5M12 12L20 5M12 12L12 22M12 12L18 17",
+    daylight: "M12 12L3 8M12 12L21 8M12 12L8 21M12 12L16 21M12 12L12 3",
+  }[type];
+  return <svg viewBox="0 0 24 26" className="ps-licon"><path d={p} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>;
+}
+
+function LayersPanel({ spec, setSpec, active, setActive, addLayer, ctx }) {
+  const [adding, setAdding] = useState(false);
+  const layers = spec.layers;
+  const setLayer = (l) => setSpec((s) => ({ ...s, layers: s.layers.map((x) => (x.id === l.id ? l : x)) }), "layer:" + l.id);
+  const move = (id, d) => setSpec((s) => {
+    const i = s.layers.findIndex((x) => x.id === id); const j = i + d;
+    if (j < 0 || j >= s.layers.length) return s;
+    const ls = [...s.layers]; [ls[i], ls[j]] = [ls[j], ls[i]]; return { ...s, layers: ls };
+  });
+  const remove = (id) => setSpec((s) => ({ ...s, layers: s.layers.filter((x) => x.id !== id) }));
+  const dup = (l) => { const c = { ...structuredClone(l), id: makeLayer(l.type).id }; setSpec((s) => ({ ...s, layers: [...s.layers, c] })); setActive(c.id); };
+  const title = (l) => {
+    const base = LAYER_TYPES[l.type]?.name || l.type;
+    if (l.type === "cladeLabel" || l.type === "highlight") return `${base}: ${l.text || l.label || ctx.describeNode(l.nodeId)}`;
+    if (l.type === "heatmap") return `${base}: ${(l.columns || []).join(", ") || "no columns"}`;
+    if (l.column) return `${base}: ${l.column}`;
+    return base;
+  };
+  return (
+    <div>
+      <div className="ps-add">
+        <button className="ps-btn primary" onClick={() => setAdding(!adding)}>+ Add layer</button>
+        {adding && (
+          <div className="ps-add-pop">
+            {LAYER_GROUPS.map(([g, types]) => (
+              <div key={g}><div className="ps-add-group">{g}</div>
+                {types.map((t) => <button key={t} onClick={() => { setAdding(false); addLayer(t, t === "highlight" || t === "cladeLabel" ? { nodeId: ctx.selected } : {}); }}>{LAYER_TYPES[t].name}</button>)}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      {!layers.length && <p className="ps-note">No layers yet: the figure shows only branches.</p>}
+      <ul className="ps-layers">
+        {layers.map((l) => (
+          <li key={l.id} className={(active === l.id ? "on " : "") + (l.visible ? "" : "off")}>
+            <div className="ps-layer-head" onClick={() => setActive(active === l.id ? null : l.id)}>
+              <input type="checkbox" checked={l.visible} title="Show / hide" onClick={(e) => e.stopPropagation()} onChange={(e) => setLayer({ ...l, visible: e.target.checked })} />
+              <span className="ps-layer-title">{title(l)}</span>
+              <span className="ps-layer-btns" onClick={(e) => e.stopPropagation()}>
+                <button title="Move up" onClick={() => move(l.id, -1)}>↑</button>
+                <button title="Move down" onClick={() => move(l.id, 1)}>↓</button>
+                <button title="Duplicate" onClick={() => dup(l)}>⧉</button>
+                <button title="Delete" onClick={() => remove(l.id)}>✕</button>
+              </span>
+            </div>
+            {active === l.id && <LayerInspector layer={l} onChange={setLayer} ctx={ctx} />}
+          </li>
+        ))}
+      </ul>
+      <p className="ps-note">Data tracks are drawn in list order, from the tree outwards.</p>
+    </div>
+  );
+}
+
+function DataPanel({ doc, setDoc, fig, onLoad, clearAsr }) {
+  const t = doc.table;
+  if (!t) return (
+    <div>
+      <p>Load a CSV or TSV with tip labels in the first column and one trait per column.</p>
+      <button className="ps-btn primary" onClick={onLoad}>Load data table</button>
+      <p className="ps-note">Numbers become continuous scales; text becomes categories. Missing values can be blank or NA. Matching ignores case and treats spaces and underscores alike.</p>
+    </div>
+  );
+  const stats = fig && !fig.error ? fig.stats : null;
+  const setScale = (col, patch) => { clearAsr(); setDoc((d) => ({ ...d, spec: { ...d.spec, scales: { ...d.spec.scales, [col]: { ...(d.spec.scales[col] || {}), ...patch } } } }), "scale:" + col); };
+  const setType = (col, type) => { clearAsr(); setDoc((d) => {
+    const cols = d.table.columns.map((c) => (c.name === col ? { ...c, type } : c));
+    const rows = d.table.rows.map((r) => ({ ...r, [col]: r[col] == null ? null : type === "continuous" ? (isNaN(Number(r[col])) ? null : Number(r[col])) : String(r[col]) }));
+    return { ...d, table: { ...d.table, columns: cols, rows } };
+  }); };
+  return (
+    <div>
+      <div className="ps-data-head">
+        <b>{t.name || "data"}</b>
+        <span className="ps-dim">{t.rows.length} rows</span>
+        <button className="ps-mini" onClick={onLoad}>replace</button>
+        <button className="ps-mini" onClick={() => download((t.name || "data").replace(/\.[^.]+$/, "") + "-edited.csv", toCSV(t), "text/csv")}>save CSV</button>
+        <button className="ps-mini" onClick={() => setDoc((d) => ({ ...d, table: null }))}>remove</button>
+      </div>
+      {stats && <p className={stats.matched < stats.total ? "ps-warn" : "ps-ok"}>{stats.matched} of {stats.total} tips matched a row.{stats.unmatched.length ? ` ${stats.unmatched.length} rows match no tip.` : ""}</p>}
+      {stats?.unmatched?.length > 0 && <details className="ps-unmatched"><summary>Rows with no matching tip</summary>{stats.unmatched.slice(0, 50).join(", ")}{stats.unmatched.length > 50 ? " …" : ""}</details>}
+      {t.columns.filter((c) => c.type !== "key").map((c) => (
+        <ColumnCard key={c.name} col={c} table={t} sc={doc.spec.scales[c.name] || {}} setScale={(p) => setScale(c.name, p)} setType={(ty) => setType(c.name, ty)} />
+      ))}
+    </div>
+  );
+}
+
+function ColumnCard({ col, table, sc, setScale, setType }) {
+  const vals = table.rows.map((r) => r[col.name]);
+  const scale = makeColorScale(vals, col.type, sc);
+  return (
+    <Section title={col.name} open={false} right={<span className="ps-dim">{col.type === "continuous" ? "numeric" : `${scale.levels.length} categories`}</span>}>
+      <Row label="Type"><Select value={col.type} onChange={setType} options={[["continuous", "Numeric (continuous)"], ["discrete", "Categories (discrete)"]]} /></Row>
+      {col.type === "continuous" ? (
+        <>
+          <Row label="Palette"><Select value={sc.palette || "viridis"} onChange={(v) => setScale({ palette: v })} options={Object.keys(SEQUENTIAL)} /></Row>
+          <div className="ps-ramp" style={{ background: `linear-gradient(to right, ${[0, 0.25, 0.5, 0.75, 1].map((x) => SEQUENTIAL[sc.palette || "viridis"](sc.reverse ? 1 - x : x)).join(",")})` }} />
+          <Row label="Reverse"><Bool value={sc.reverse} onChange={(v) => setScale({ reverse: v })} /></Row>
+          <Row label="Log scale" hint="Colours and ancestral states use log10 values"><Bool value={sc.log} onChange={(v) => setScale({ log: v })} /></Row>
+          <Row label="Min"><Num value={sc.min} onChange={(v) => setScale({ min: v })} placeholder={String(scale.min)} /></Row>
+          <Row label="Max"><Num value={sc.max} onChange={(v) => setScale({ max: v })} placeholder={String(scale.max)} /></Row>
+        </>
+      ) : (
+        <>
+          <Row label="Palette"><Select value={sc.palette || "Okabe-Ito"} onChange={(v) => setScale({ palette: v, colors: {} })} options={Object.keys(QUALITATIVE)} /></Row>
+          {scale.levels.map((lv, i) => (
+            <div className="ps-level" key={lv}>
+              <Color value={scale.map[lv]} onChange={(v) => setScale({ colors: { ...(sc.colors || {}), [lv]: v } })} />
+              <span className="ps-level-name">{lv}</span>
+              <span className="ps-layer-btns">
+                <button disabled={i === 0} onClick={() => { const L = [...scale.levels]; [L[i - 1], L[i]] = [L[i], L[i - 1]]; setScale({ levels: L }); }}>↑</button>
+                <button disabled={i === scale.levels.length - 1} onClick={() => { const L = [...scale.levels]; [L[i + 1], L[i]] = [L[i], L[i + 1]]; setScale({ levels: L }); }}>↓</button>
+              </span>
+            </div>
+          ))}
+        </>
+      )}
+      <Row label="Missing data colour"><Color value={sc.na || "#D9D9D9"} onChange={(v) => setScale({ na: v })} /></Row>
+    </Section>
+  );
+}
+
+function NodePanel({ node, doc, spec, setSpec, addLayer, treeEdit, guessName, setSelected, describe }) {
+  const tip = isTip(node);
+  const tips = tip ? [node] : descendantTips(node);
+  const isCollapsed = spec.collapsed?.[node.id];
+  const support = supportOf(node);
+  const scale = spec.scaled?.[node.id] || 1;
+  const anns = node.annotations ? Object.entries(node.annotations) : [];
+  const [rename, setRename] = useState(node.name);
+  return (
+    <div className="ps-node">
+      <h3>{tip ? "Tip" : "Clade"}</h3>
+      <p className="ps-node-desc">{describe(node.id)}</p>
+      <dl className="ps-dl">
+        {node.length != null && <><dt>Branch length</dt><dd>{+node.length.toPrecision(4)}</dd></>}
+        {support != null && <><dt>Support</dt><dd>{support}</dd></>}
+        {anns.slice(0, 6).map(([k, v]) => <div key={k} className="ps-dl-row"><dt>{k}</dt><dd>{Array.isArray(v) ? `${v.map((x) => +Number(x).toPrecision(4)).join(" – ")}` : String(v)}</dd></div>)}
+      </dl>
+      {tip ? (
+        <>
+          <Row label="Name"><Text value={rename} onChange={setRename} /></Row>
+          <div className="ps-actions">
+            <button className="ps-btn" disabled={rename === node.name || !rename} onClick={() => treeEdit((t) => { const c = structuredClone(t); findById(c, node.id).name = rename; return c; })}>Rename</button>
+            <button className="ps-btn" onClick={() => addLayer("highlight", { nodeId: node.id, label: node.name })}>Highlight</button>
+            <button className="ps-btn danger" onClick={() => { treeEdit((t) => dropTips(t, [node.name]), false); }}>Drop tip</button>
+          </div>
+        </>
+      ) : (
+        <div className="ps-actions">
+          <button className="ps-btn" onClick={() => addLayer("highlight", { nodeId: node.id, label: guessName(node) })}>Highlight clade</button>
+          <button className="ps-btn" onClick={() => addLayer("highlight", { nodeId: node.id, style: "branches", fill: "#D55E00", label: guessName(node) })}>Colour branches</button>
+          <button className="ps-btn" onClick={() => addLayer("cladeLabel", { nodeId: node.id, text: guessName(node), italic: guessName(node) !== "Clade" })}>Label clade</button>
+          {isCollapsed
+            ? <button className="ps-btn" onClick={() => setSpec((s) => { const c = { ...s.collapsed }; delete c[node.id]; return { ...s, collapsed: c }; })}>Expand</button>
+            : <button className="ps-btn" onClick={() => setSpec((s) => ({ ...s, collapsed: { ...s.collapsed, [node.id]: { label: `${guessName(node) === "Clade" ? "Clade" : guessName(node)} (${tips.length})` } } }))}>Collapse</button>}
+          {isCollapsed && <Row label="Collapsed label"><Text value={isCollapsed.label} onChange={(v) => setSpec((s) => ({ ...s, collapsed: { ...s.collapsed, [node.id]: { ...s.collapsed[node.id], label: v } } }), "coll:" + node.id)} /></Row>}
+          {isCollapsed && <Row label="Triangle fill"><Color value={isCollapsed.fill || "#BDBDBD"} onChange={(v) => setSpec((s) => ({ ...s, collapsed: { ...s.collapsed, [node.id]: { ...s.collapsed[node.id], fill: v } } }), "collf:" + node.id)} /></Row>}
+          <button className="ps-btn" onClick={() => treeEdit((t) => rotate(t, node.id))}>Rotate (swap children)</button>
+          <button className="ps-btn" onClick={() => treeEdit((t) => reroot(t, node.id, 0.5), false)}>Reroot on this branch</button>
+          <button className="ps-btn" onClick={() => treeEdit((t) => extract(t, node.id), false)}>Keep only this clade</button>
+          <Row label="Scale clade spacing" hint="Make this clade take more or less vertical space"><Num value={scale} step={0.25} min={0.1} onChange={(v) => setSpec((s) => ({ ...s, scaled: { ...s.scaled, [node.id]: v || 1 } }), "scale:" + node.id)} /></Row>
+        </div>
+      )}
+      <button className="ps-link" onClick={() => setSelected(null)}>Clear selection</button>
+      {!tip && <p className="ps-dim">Reroot and “Keep only” change the tree itself; Undo reverses them.</p>}
+      {doc.table && tip && <TipData doc={doc} name={node.name} />}
+    </div>
+  );
+}
+
+function TipData({ doc, name }) {
+  const norm = (s) => String(s).trim().toLowerCase().replace(/[\s_]+/g, "_");
+  const row = doc.table.rows.find((r) => norm(r[doc.table.key]) === norm(name));
+  if (!row) return <p className="ps-warn">No data row for this tip.</p>;
+  return <dl className="ps-dl">{doc.table.columns.filter((c) => c.type !== "key").map((c) => <div key={c.name} className="ps-dl-row"><dt>{c.name}</dt><dd>{row[c.name] == null ? "NA" : String(row[c.name])}</dd></div>)}</dl>;
+}

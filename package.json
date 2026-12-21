@@ -1,13 +1,17 @@
 {
   "name": "phyloscope",
   "private": true,
-  "version": "0.4.0",
+  "version": "2.0.0-alpha",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test test/core.test.mjs",
+    "test:ui": "node test/ui-smoke.mjs",
+    "examples": "node scripts/render-examples.mjs",
+    "make-examples": "node scripts/make-examples.mjs"
   },
   "dependencies": {
     "d3": "^7.9.0",
@@ -25,6 +29,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.5.0",
+    "jsdom": "^31.3.0",
     "vite": "^8.0.9"
   }
 }

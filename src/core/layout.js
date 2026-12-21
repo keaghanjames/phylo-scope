@@ -93,7 +93,7 @@ export function unrootedLayout(root, opts = {}) {
   const total = nt.get(root.id);
   const xy = new Map(); const parentOf = new Map();
   xy.set(root.id, [0, 0]);
-  (function place(n, a0, a1) {
+  (function place(n, a0) {
     let a = a0;
     const [px, py] = xy.get(n.id);
     n.children.forEach((c) => {

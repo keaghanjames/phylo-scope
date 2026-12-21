@@ -4,6 +4,7 @@
 export function parseAnnotationContent(str) {
   // str is the text after "[&" and before "]"; NHX "&NHX:a=b:c=d" also supported
   const out = {};
+  str = str.replace(/^&+/, "");
   if (/^NHX:/i.test(str)) {
     str.slice(4).split(":").forEach((kv) => {
       const k = kv.indexOf("=");

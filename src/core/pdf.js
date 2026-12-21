@@ -218,7 +218,7 @@ export function sceneToPDF(fig) {
 
 // The PDF standard fonts use WinAnsi encoding; map the few symbols we emit that it lacks.
 export function pdfText(t) {
-  return String(t ?? "").replace(/≥/g, ">=").replace(/≤/g, "<=").replace(/−/g, "-").replace(/×/g, "x").replace(/[^\x00-\xFF\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026\u2020\u2021\u2030\u20AC]/g, "?");
+  return String(t ?? "").replace(/≥/g, ">=").replace(/≤/g, "<=").replace(/−/g, "-").replace(/×/g, "x").replace(/[^\u0020-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026\u2020\u2021\u2030\u20AC]/g, "?");
 }
 
 function hexToRgb(h) {

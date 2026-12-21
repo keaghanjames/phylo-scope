@@ -1,0 +1,193 @@
+// Core tests: parsers, tree edits, ancestral states, and the SVG/PDF export contract.
+// Run: npm test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { parseNewick, toNewick } from "../src/core/io/newick.js";
+import { parseTreeText, parseNexus } from "../src/core/io/nexus.js";
+import { parseDelimited } from "../src/core/io/table.js";
+import { assignIds, ladderize, reroot, midpointRoot, rotate, dropTips, tipNames, isTip, walk, mrcaByNames, supportOf } from "../src/core/tree.js";
+import { discreteASR, continuousASR } from "../src/core/asr.js";
+import { renderFigure } from "../src/core/render.js";
+import { sceneToSVG } from "../src/core/svg.js";
+import { sceneToPDF } from "../src/core/pdf.js";
+import { EXAMPLES, presetSpec } from "../src/core/presets.js";
+import { defaultSpec, makeLayer, LAYER_TYPES } from "../src/core/spec.js";
+
+const close = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${a} ≈ ${b}`);
+const sumLen = (t) => { let s = 0; walk(t, (n, p) => { if (p) s += n.length || 0; }); return s; };
+
+test("newick: quoted labels, comments, support, BEAST and NHX annotations", () => {
+  const t = parseNewick("(('Homo sapiens':1.5[&rate=0.2,height_95%_HPD={1.1,2.3}],B_b:2)95:0.5[&&NHX:S=x:B=80],[comment]C:3);");
+  assert.deepEqual(tipNames(t), ["Homo sapiens", "B_b", "C"]);
+  const homo = t.children[0].children[0];
+  assert.equal(homo.length, 1.5);
+  assert.equal(homo.annotations.rate, 0.2);
+  assert.deepEqual(homo.annotations["height_95%_HPD"], [1.1, 2.3]);
+  assert.equal(t.children[0].name, "95");
+  assert.equal(t.children[0].annotations.B, 80);
+  // round trip
+  const again = parseNewick(toNewick(t));
+  assert.deepEqual(tipNames(again), tipNames(t));
+  assert.deepEqual(again.children[0].children[0].annotations["height_95%_HPD"], [1.1, 2.3]);
+});
+
+test("nexus: translate table, multiple trees, [&R]", () => {
+  const nex = `#NEXUS\nbegin trees;\n translate 1 'Mus musculus', 2 Rattus_norvegicus, 3 Homo;\n tree one = [&R] ((1:1,2:1)[&posterior=0.99]:1,3:2);\n tree two = ((1,3),2);\nend;`;
+  const trees = parseNexus(nex);
+  assert.equal(trees.length, 2);
+  assert.deepEqual(tipNames(trees[0].tree), ["Mus musculus", "Rattus_norvegicus", "Homo"]);
+  assert.equal(trees[0].tree.children[0].annotations.posterior, 0.99);
+  assert.deepEqual(tipNames(trees[1].tree), ["Mus musculus", "Homo", "Rattus_norvegicus"]);
+  const ex = parseTreeText(readFileSync("public/examples/simulated_beast_mcc.nex", "utf8"));
+  assert.equal(tipNames(ex[0].tree).length, 24);
+});
+
+test("table: delimiter, NA handling, type detection", () => {
+  const t = parseDelimited("sp\tmass\tstate\tbin\nA\t1.5\tx\t0\nB\tNA\ty\t1\nC\t3\t\t1\n");
+  assert.equal(t.key, "sp");
+  assert.deepEqual(t.columns.map((c) => c.type), ["key", "continuous", "discrete", "discrete"]);
+  assert.equal(t.rows[1].mass, null);
+  assert.equal(t.rows[2].state, null);
+  assert.equal(t.rows[0].mass, 1.5);
+});
+
+test("tree edits keep tips and total length", () => {
+  const t = assignIds(parseNewick("((A:1,B:2):1,(C:1,(D:1,E:3):2):0.5);"));
+  const L = sumLen(t);
+  const id = mrcaByNames(t, ["D", "E"]);
+  const r = assignIds(reroot(t, id, 0.5));
+  assert.deepEqual([...tipNames(r)].sort(), ["A", "B", "C", "D", "E"]);
+  close(sumLen(r), L);
+  assert.equal(r.children.length, 2);
+  const m = midpointRoot(t);
+  close(sumLen(m), L);
+  // midpoint: the two longest root-to-tip paths are equal
+  const depths = []; (function rec(n, d) { if (isTip(n)) depths.push(d); else n.children.forEach((c) => rec(c, d + (c.length || 0))); })(m, 0);
+  const longest = 3 + 2 + 0.5 + 1 + 2; // E to B
+  close(Math.max(...depths), longest / 2);
+  const rot = rotate(t, t.id);
+  assert.equal(tipNames(rot)[0], "C");
+  const d = dropTips(t, ["A"]);
+  assert.deepEqual(tipNames(d), ["B", "C", "D", "E"]);
+  assert.equal(d.children[0].name, "B");
+  assert.equal(d.children[0].length, 3);
+  const lad = ladderize(t);
+  assert.ok(tipNames(lad).length === 5);
+});
+
+test("support values from labels or annotations", () => {
+  const t = parseNewick("((A,B)87,(C,D)[&posterior=0.93]);");
+  assert.equal(supportOf(t.children[0]), 87);
+  assert.equal(supportOf(t.children[1]), 0.93);
+  assert.equal(supportOf(t.children[1], "posterior"), 0.93);
+});
+
+test("continuous ASR equals the ML (GLS) solution under Brownian motion", () => {
+  const t = assignIds(parseNewick("((A:1,B:2):1,(C:0.5,(D:1,E:1.5):0.7):1.2);"));
+  const x = new Map([["A", 1], ["B", 3], ["C", -1], ["D", 2], ["E", 0.5]]);
+  const res = continuousASR(t, x);
+  // brute force: minimise sum (x_child - x_parent)^2 / t over internal values (linear system)
+  const internal = []; walk(t, (n) => { if (!isTip(n)) internal.push(n); });
+  const idx = new Map(internal.map((n, i) => [n.id, i]));
+  const k = internal.length;
+  const A = Array.from({ length: k }, () => new Array(k).fill(0)); const b = new Array(k).fill(0);
+  walk(t, (n, p) => {
+    if (!p) return;
+    const w = 1 / n.length; const i = idx.get(p.id);
+    A[i][i] += w;
+    if (isTip(n)) b[i] += w * x.get(n.name);
+    else { const j = idx.get(n.id); A[j][j] += w; A[i][j] -= w; A[j][i] -= w; }
+  });
+  // gaussian elimination
+  for (let c = 0; c < k; c++) {
+    for (let r = c + 1; r < k; r++) { const f = A[r][c] / A[c][c]; for (let q = c; q < k; q++) A[r][q] -= f * A[c][q]; b[r] -= f * b[c]; }
+  }
+  const sol = new Array(k).fill(0);
+  for (let r = k - 1; r >= 0; r--) { let s = b[r]; for (let q = r + 1; q < k; q++) s -= A[r][q] * sol[q]; sol[r] = s / A[r][r]; }
+  internal.forEach((n, i) => close(res.values.get(n.id), sol[i], 1e-9));
+});
+
+test("discrete ASR marginals equal brute-force enumeration (Mk, equal rates)", () => {
+  const t = assignIds(parseNewick("((A:0.3,B:0.8):0.5,(C:0.4,D:0.2):0.6);"));
+  const st = new Map([["A", "x"], ["B", "y"], ["C", "y"], ["D", "y"]]);
+  const res = discreteASR(t, st, { rate: 0.7 });
+  const K = 2, q = 0.7, S = ["x", "y"];
+  const P = (tt, a, b) => { const e = Math.exp(-K * q * tt); return a === b ? 1 / K + (K - 1) / K * e : 1 / K - e / K; };
+  const internal = []; walk(t, (n) => { if (!isTip(n)) internal.push(n); });
+  const marg = new Map(internal.map((n) => [n.id, [0, 0]]));
+  for (let mask = 0; mask < 1 << internal.length; mask++) {
+    const s = new Map(internal.map((n, i) => [n.id, (mask >> i) & 1]));
+    let p = 1 / K;
+    walk(t, (n, par) => {
+      if (!par) return;
+      const a = s.get(par.id); const b = isTip(n) ? S.indexOf(st.get(n.name)) : s.get(n.id);
+      p *= P(n.length, a, b);
+    });
+    internal.forEach((n) => { marg.get(n.id)[s.get(n.id)] += p; });
+  }
+  internal.forEach((n) => {
+    const m = marg.get(n.id); const tot = m[0] + m[1];
+    close(res.probs.get(n.id)[0], m[0] / tot, 1e-9);
+  });
+  // ML rate search returns a finite positive rate
+  const fit = discreteASR(t, st);
+  assert.ok(fit.rate > 0 && isFinite(fit.logLik));
+});
+
+function exampleFigures() {
+  return EXAMPLES.map((ex) => {
+    const tree = assignIds(ladderize(assignIds(parseTreeText(readFileSync("public/examples/" + ex.tree, "utf8"))[0].tree)));
+    const table = ex.data ? parseDelimited(readFileSync("public/examples/" + ex.data, "utf8")) : null;
+    return { ex, fig: renderFigure({ tree, table, spec: presetSpec(ex.id, tree) }), tree, table };
+  });
+}
+
+test("SVG export contract: points, named unique groups, live text, no rasters/clips/filters", () => {
+  for (const { ex, fig } of exampleFigures()) {
+    const svg = sceneToSVG(fig);
+    assert.match(svg, /<svg [^>]*width="[\d.]+pt" height="[\d.]+pt" viewBox="0 0 [\d.]+ [\d.]+"/, ex.id);
+    assert.ok(!/<image|<clipPath|<filter|<mask|<foreignObject|class=|<style/.test(svg), ex.id + " has no rasters, clips, filters or CSS");
+    const ids = [...svg.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(new Set(ids).size, ids.length, ex.id + " ids unique");
+    assert.ok(ids.includes("tree-branches"), ex.id + " has a branches group");
+    const texts = [...svg.matchAll(/<text [^>]*font-family="([^"]+)"[^>]*>([^<]*)<\/text>/g)];
+    assert.ok(texts.length > 10, ex.id + " has live text");
+    assert.ok(texts.every((m) => /Helvetica|Times|Courier/.test(m[1])), ex.id + " uses standard fonts");
+    assert.ok(!svg.includes("NaN") && !svg.includes("undefined") && !svg.includes("Infinity"), ex.id + " has no NaN/undefined");
+  }
+});
+
+test("PDF export contract: vector, standard fonts, text is text", () => {
+  for (const { ex, fig } of exampleFigures()) {
+    const raw = sceneToPDF(fig).output();
+    assert.ok(/\/BaseFont \/Helvetica/.test(raw), ex.id + " uses Helvetica");
+    assert.ok(!/\/Subtype \/Image/.test(raw), ex.id + " has no images");
+    const m = raw.match(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/);
+    close(Number(m[1]), fig.width, 1e-2); close(Number(m[2]), fig.height, 1e-2);
+  }
+});
+
+test("every layer type renders in every layout", () => {
+  const tree = assignIds(ladderize(assignIds(parseTreeText(readFileSync("public/examples/simulated_48taxa.tre", "utf8"))[0].tree)));
+  const table = parseDelimited(readFileSync("public/examples/simulated_48taxa_traits.csv", "utf8"));
+  const T = tipNames(tree);
+  const clade = mrcaByNames(tree, T.slice(0, 5));
+  for (const type of ["rectangular", "slanted", "roundrect", "ellipse", "circular", "fan", "unrooted", "daylight"]) {
+    for (const dir of ["right", "left", "down", "up"]) {
+      if (dir !== "right" && /circular|fan|unrooted|daylight/.test(type)) continue;
+      const s = defaultSpec();
+      s.layout.type = type; s.layout.direction = dir;
+      s.branches.colorMode = "asr"; s.branches.colorColumn = "body_mass_g";
+      s.layers = Object.keys(LAYER_TYPES).map((k) => makeLayer(k, {
+        nodeId: clade, column: k === "pies" ? "habitat" : "body_mass_g", columns: ["habitat", "mean_temp_C"],
+        links: [{ from: T[0], to: T[10] }], colorBy: k === "tipPoints" ? "habitat" : null,
+      }));
+      s.collapsed = { [mrcaByNames(tree, T.slice(30, 33))]: { label: "x" } };
+      const fig = renderFigure({ tree, table, spec: s });
+      const svg = sceneToSVG(fig);
+      assert.ok(!svg.includes("NaN") && !svg.includes("undefined"), `${type}/${dir} renders cleanly`);
+      assert.ok(fig.width > 0 && fig.height > 0);
+    }
+  }
+});

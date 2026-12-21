@@ -54,7 +54,10 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
   const css = FONTS[font].css;
   const mkId = idFactory();
   const join = joinTipData(tree, table);
-  const layers = S.layers.filter((l) => l.visible);
+  const UNROOTED_OK = new Set(["tipLabels", "nodeLabels", "supportSymbols", "tipPoints", "nodePoints", "pies", "scaleBar", "highlight"]);
+  const isUnrooted = S.layout.type === "unrooted" || S.layout.type === "daylight";
+  // unrooted layouts have no tip axis, so tracks, boxes, clade bars and time axes don't apply
+  const layers = S.layers.filter((l) => l.visible && (!isUnrooted || (UNROOTED_OK.has(l.type) && (l.type !== "highlight" || l.style === "branches"))));
   const L = (type) => layers.filter((l) => l.type === type);
   const lay = S.layout;
   const type = lay.type;
@@ -102,13 +105,13 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
         const sc = scaleFor(column);
         res = discreteASR(tree, vals, { useLengths, levels: sc?.levels });
       }
-    } catch (e) { res = null; }
+    } catch { res = null; }
     asrCache.set(ck, res);
     return res;
   }
 
   // ------------------------------------------------ layout
-  const collapsed = new Set(Object.keys(S.collapsed || {}).map(Number));
+  const collapsed = new Set(isUnrooted ? [] : Object.keys(S.collapsed || {}).map(Number));
   const scaled = new Map(Object.entries(S.scaled || {}).map(([k, v]) => [Number(k), v]));
   const geo = computeLayout(tree, { branchLengths: lay.branchLengths, collapsed, collapseSlots: lay.collapseSlots || 2, scale: scaled, rootEdge: 0 });
   let rootEdgeUnits = lay.rootEdge && tree.length ? (lay.branchLengths === "lengths" ? tree.length : 0.5) : 0;
@@ -189,7 +192,6 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
 
   // legends (computed before geometry so we can reserve space)
   const legendFont = S.legend.fontSize || baseSize;
-  const legends = []; // built later once scales are known; we pre-scan here
   prescanScales();
 
   function prescanScales() {
@@ -488,7 +490,6 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
 
   // background bands / grid (time axis + geo)
   const bgGroup = [];
-  const maxU = U(maxDepth);
   let timeOf = null; // depth -> time value
   let axisStartDepth = 0;
   if (axisLayer || geoLayer) {
@@ -649,8 +650,9 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
     const dash = isLow(n) ? { "stroke-dasharray": lowSup.dash } : {};
     const grad = edgeGradient.get(n.id);
     if (grad && branchASR) {
-      if (grad[0] === "D") branchEls.push(el("g", {}, segmentedEdge(info, parentInfo, grad[1], grad[2], null, true)));
-      else if (isFinite(grad[0]) && isFinite(grad[1])) branchEls.push(el("g", {}, segmentedEdge(info, parentInfo, grad[0], grad[1], branchASR.scale.fn, false)));
+      const gid = mkId("edge-" + (n.name && isTip(n) ? n.name : "node" + n.id));
+      if (grad[0] === "D") branchEls.push(el("g", { id: gid }, segmentedEdge(info, parentInfo, grad[1], grad[2], null, true)));
+      else if (isFinite(grad[0]) && isFinite(grad[1])) branchEls.push(el("g", { id: gid }, segmentedEdge(info, parentInfo, grad[0], grad[1], branchASR.scale.fn, false)));
       else branchEls.push(el("path", { d: edgePath(info, parentInfo), ...baseStroke, stroke: hex("#BBBBBB"), ...dash }));
       return;
     }
@@ -1074,7 +1076,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
         el("text", { x: r2(x), y: r2(y + fs), ...tf(fs, { bold: true }) }, null, title),
         ...items.map((t, i) => {
           const yy = y + fs * 1.4 + i * lineH;
-          return el("g", {}, [shapeEl(l.shape, x + sw / 2, yy + sw / 2, Math.min(sw, l.size * 1.2), { fill: hex(t.fill), stroke: l.stroke === "none" ? "none" : hex(l.stroke), "stroke-width": l.strokeWidth }),
+          return el("g", { id: mkId("legend-item-" + (t.label || t.min)) }, [shapeEl(l.shape, x + sw / 2, yy + sw / 2, Math.min(sw, l.size * 1.2), { fill: hex(t.fill), stroke: l.stroke === "none" ? "none" : hex(l.stroke), "stroke-width": l.strokeWidth }),
             el("text", { x: r2(x + sw + 4), y: r2(yy + sw / 2 + fs * 0.35), ...tf(fs) }, null, t.label || ">= " + t.min)]);
         })]) };
     }
@@ -1120,7 +1122,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
         const sw2 = desc.shape === "line"
           ? el("path", { d: `M${r2(x)},${r2(yy + sw / 2)}h${r2(sw)}`, stroke: sc.map[lv], "stroke-width": Math.max(1.5, br.width * 2), fill: "none" })
           : shapeEl(desc.shape === "circle" ? "circle" : "square", x + sw / 2, yy + sw / 2, sw, { fill: sc.map[lv], stroke: "none" });
-        return el("g", {}, [sw2, el("text", { x: r2(x + sw + 4), y: r2(yy + sw / 2 + fs * 0.35), ...tf(fs) }, null, lv)]);
+        return el("g", { id: mkId("legend-item-" + lv) }, [sw2, el("text", { x: r2(x + sw + 4), y: r2(yy + sw / 2 + fs * 0.35), ...tf(fs) }, null, lv)]);
       })]) };
   }
 
