@@ -10,6 +10,7 @@ export function computeLayout(root, opts = {}) {
     branchLengths = "lengths", // "lengths" | "cladogram" | "cladogram-unaligned"
     collapsed = new Set(),
     collapseSlots = 2,
+    collapseWidths = null, // optional Map id -> slots (species-proportional triangles)
     scale = new Map(), // id -> factor
     rootEdge = 0,
   } = opts;
@@ -25,7 +26,7 @@ export function computeLayout(root, opts = {}) {
     const info = { node: n, parentId: parent ? parent.id : null, depth: d, pos: 0, tip: isTip(n) || coll, collapsed: coll, factor: f };
     nodes.set(n.id, info);
     if (info.tip) {
-      const w = (coll ? collapseSlots : 1) * f;
+      const w = (coll ? (collapseWidths?.get(n.id) ?? collapseSlots) : 1) * f;
       info.span = [cursor, cursor + w];
       info.pos = cursor + w / 2;
       cursor += w;

@@ -1,7 +1,7 @@
 // Figure renderer: (tree, data, spec) -> scene graph of named groups, sized in points.
 // The scene is serialised to SVG by svg.js (preview + export) and to PDF via svg2pdf.
 import { computeLayout, unrootedLayout } from "./layout.js";
-import { isTip, walk, supportOf, descendantTips, mrcaByNames } from "./tree.js";
+import { isTip, walk, supportOf, descendantTips, mrcaByNames, findById } from "./tree.js";
 import { makeColorScale, fmt, hex } from "./scales.js";
 import { textWidth, FONTS } from "./metrics.js";
 import { discreteASR, continuousASR } from "./asr.js";
@@ -113,7 +113,17 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
   // ------------------------------------------------ layout
   const collapsed = new Set(isUnrooted ? [] : Object.keys(S.collapsed || {}).map(Number));
   const scaled = new Map(Object.entries(S.scaled || {}).map(([k, v]) => [Number(k), v]));
-  const geo = computeLayout(tree, { branchLengths: lay.branchLengths, collapsed, collapseSlots: lay.collapseSlots || 2, scale: scaled, rootEdge: 0 });
+  // collapsed clades: fixed height, or height proportional to the number of species in the clade
+  const collapseInfo = new Map(); // id -> { n, slots }
+  collapsed.forEach((id) => {
+    const node = findById(tree, id); if (!node) return;
+    const nTips = descendantTips(node).length;
+    const sp = Number(S.collapsed[id]?.species);
+    const n = sp > 0 ? sp : nTips;
+    const slots = lay.collapseSize === "species" ? Math.max(1, n * (lay.collapsePerSpecies ?? 1)) : (lay.collapseSlots || 2);
+    collapseInfo.set(id, { n, nTips, slots });
+  });
+  const geo = computeLayout(tree, { branchLengths: lay.branchLengths, collapsed, collapseSlots: lay.collapseSlots || 2, collapseWidths: new Map([...collapseInfo].map(([k, v]) => [k, v.slots])), scale: scaled, rootEdge: 0 });
   let rootEdgeUnits = lay.rootEdge && tree.length ? (lay.branchLengths === "lengths" ? tree.length : 0.5) : 0;
   // leave room before the root for node-age bars older than the root (BEAST HPDs)
   const hpdKey = (() => {
@@ -139,7 +149,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
   const tipText = new Map();
   geo.tips.forEach((t) => {
     let s;
-    if (t.collapsed) s = S.collapsed[t.node.id]?.label || t.node.name || `${descendantTips(t.node).length} tips`;
+    if (t.collapsed) s = S.collapsed[t.node.id]?.label || t.node.name || `${collapseInfo.get(t.node.id)?.n ?? descendantTips(t.node).length} spp.`;
     else if (tipLayer?.labelColumn && join.map.get(t.node.name)?.[tipLayer.labelColumn] != null) {
       const v = join.map.get(t.node.name)[tipLayer.labelColumn];
       const lab = columnInfo(table, tipLayer.labelColumn)?.type === "discrete" ? S.scales[tipLayer.labelColumn]?.labels?.[String(v)] : null;
@@ -738,10 +748,14 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
   // collapsed triangles
   const colEls = [];
   geo.tips.filter((t) => t.collapsed).forEach((t) => {
-    const pad = 0.15 * (t.span[1] - t.span[0]);
-    const a = P(U(t.depth), t.pos), b = P(U(t.cladeMaxDepth), t.span[0] + pad), c = P(U(t.cladeMaxDepth), t.span[1] - pad);
+    const w = t.span[1] - t.span[0];
+    const pad = Math.min(0.15 * w, 0.35 * (t.factor || 1));
+    const shape = lay.collapseShape || "max";
+    const dTop = shape === "min" || shape === "mixed" ? t.cladeMinDepth : t.cladeMaxDepth;
+    const dBot = shape === "min" ? t.cladeMinDepth : t.cladeMaxDepth;
+    const a = P(U(t.depth), t.pos), b = P(U(Math.max(dTop, t.depth)), t.span[0] + pad), c = P(U(Math.max(dBot, t.depth)), t.span[1] - pad);
     const col = S.collapsed[t.node.id]?.fill || "#BDBDBD";
-    colEls.push(el("path", { id: mkId("collapsed-" + (tipText.get(t.node.id) || t.node.id)), d: `M${pt(a)}L${pt(b)}L${pt(c)}Z`, fill: hex(col), stroke: hex(edgeColor.get(t.node.id) || br.color), "stroke-width": br.width, "stroke-linejoin": "round" }));
+    colEls.push(el("path", { id: mkId("collapsed-" + (tipText.get(t.node.id) || t.node.id)), d: `M${pt(a)}L${pt(b)}${cs.kind === "polar" && dTop === dBot ? arcTo(U(Math.max(dTop, t.depth)), t.span[0] + pad, t.span[1] - pad) : "L" + pt(c)}Z`, fill: hex(col), stroke: hex(edgeColor.get(t.node.id) || br.color), "stroke-width": br.width, "stroke-linejoin": "round" }));
   });
   if (colEls.length) root.push(el("g", { id: mkId("collapsed-clades") }, colEls));
 
@@ -1011,6 +1025,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
   });
 
   // ------------------------------------------------ clade labels
+  const cladeEndU = new Map(); // nodeId -> where its clade label's text ends (silhouettes go after it)
   if (cladeLayers.length && cs.kind !== "free") {
     const els = [];
     const baseU = Math.max(labelsEndU, trackCursor);
@@ -1024,6 +1039,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
         uBar = Math.max(...tipsIn.map((t) => (tipLayer ? labelEndU(t) : tipDepthU(t)))) + l.offset;
       }
       rinfo.clades[l.id] = uBar;
+      if (l.nodeId != null) cladeEndU.set(l.nodeId, Math.max(cladeEndU.get(l.nodeId) || 0, uBar + l.barWidth / 2 + l.textOffset + (l.rotate ? c.size * 1.2 : textWidth(l.text, c.size, font, l.italic, l.bold))));
       const pad = 0.15;
       const pa = c.span[0] + pad, pb = c.span[1] - pad;
       const children = [];
@@ -1069,13 +1085,17 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
       const h = Math.max(1, l.height), s = h / vh, w = vw * s;
       const alongU = vertical ? h : w; // extent along the depth axis
       let cx = null, cy = null;
+      // attached to a node that is hidden inside a collapsed clade (or gone): nothing to attach to
+      if (l.anchor !== "free" && l.nodeId != null && !(cs.kind === "free" ? cs.xy.has(l.nodeId) : geo.nodes.has(l.nodeId))) return;
       if (l.anchor !== "free" && cs.kind !== "free" && l.nodeId != null && geo.nodes.has(l.nodeId)) {
         const info = geo.nodes.get(l.nodeId);
         if (l.place === "node") {
           const [x, y] = nodeXY(l.nodeId); cx = x; cy = y - h / 2 - 2;
         } else {
           const tipsIn = info.tip ? [info] : cladeTips(info);
-          const u0 = l.place === "aligned" ? alignedU : Math.max(...tipsIn.map((t) => (tipLayer ? labelEndU(t) : tipDepthU(t)))) + 4;
+          const u0 = l.place === "aligned" ? alignedU
+            : cladeEndU.has(l.nodeId) ? cladeEndU.get(l.nodeId) + 4
+              : Math.max(...tipsIn.map((t) => (tipLayer ? labelEndU(t) : tipDepthU(t)))) + 4;
           [cx, cy] = P(u0 + alongU / 2, info.tip ? info.pos : (info.span[0] + info.span[1]) / 2);
         }
         cx += l.offsetX || 0; cy += l.offsetY || 0;

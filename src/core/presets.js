@@ -1,6 +1,7 @@
 // Example figure presets (used by the app's Examples menu and by scripts/render-examples.mjs).
 import { defaultSpec, makeLayer } from "./spec.js";
 import { mrcaByNames, tipNames } from "./tree.js";
+import { groupsByColumn } from "./treestats.js";
 
 export const EXAMPLES = [
   { id: "timetree", name: "Time tree + heatmap + bars", tree: "simulated_48taxa.tre", data: "simulated_48taxa_traits.csv" },
@@ -10,9 +11,19 @@ export const EXAMPLES = [
   { id: "unrooted", name: "Unrooted (daylight)", tree: "simulated_48taxa.tre", data: "simulated_48taxa_traits.csv" },
   { id: "dendro", name: "Dendrogram (top-down)", tree: "simulated_48taxa.tre", data: "simulated_48taxa_traits.csv" },
   { id: "collapse", name: "Collapsed clade + dot plot", tree: "simulated_48taxa.tre", data: "simulated_48taxa_traits.csv" },
+  { id: "mammals", name: "Mammals: 4,065 species, orders and silhouettes", tree: "mammals_upham2019.tre", data: "mammals_upham2019.csv", large: true },
+  { id: "mammalOrders", name: "Mammal orders as triangles sized by species", tree: "mammals_upham2019.tre", data: "mammals_upham2019.csv", large: true },
 ];
 
-export function presetSpec(id, tree) {
+// Living species per order in the Upham et al. (2019) taxonomy, for triangle sizes and labels.
+// The tree itself is their DNA-only MCC tree, pruned to the 4,065 living species.
+const MAMMAL_SPECIES = {Rodentia:2354,Chiroptera:1282,Eulipotyphla:484,Primates:450,Cetartiodactyla:338,Carnivora:286,Diprotodontia:139,Didelphimorphia:105,Lagomorpha:90,Dasyuromorphia:77,Afrosoricida:55,Cingulata:21,Scandentia:20,Peramelemorphia:19,Macroscelidea:19,Perissodactyla:18,Pilosa:10,Pholidota:8,Paucituberculata:7,Hyracoidea:5,Monotremata:5,Sirenia:4,Dermoptera:2,Proboscidea:2,Notoryctemorphia:2,Microbiotheria:1,Tubulidentata:1};
+// PhyloPic searches for orders whose name PhyloPic files differently
+const PHYLOPIC_NAME = { Cetartiodactyla: "Artiodactyla", Eulipotyphla: "Erinaceus", Chiroptera: "Chiroptera", Didelphimorphia: "Didelphis", Diprotodontia: "Macropodidae", Dasyuromorphia: "Dasyuridae", Afrosoricida: "Tenrecidae" };
+const ORDER_COLOURS = ["#E69F00", "#56B4E9", "#009E73", "#D55E00", "#0072B2", "#CC79A7", "#8C6D31", "#6A51A3", "#E7298A", "#66A61E", "#1B9E77", "#7570B3"];
+const comma = (n) => n.toLocaleString("en-US");
+
+export function presetSpec(id, tree, table = null) {
   const T = tipNames(tree);
   const genus = (g) => mrcaByNames(tree, T.filter((x) => x.startsWith(g + "_")));
   const s = defaultSpec();
@@ -66,6 +77,40 @@ export function presetSpec(id, tree) {
       s.collapsed = { [genus("Antea")]: { label: "Antea (8 spp.)" } };
       s.layers = [makeLayer("tipLabels", { align: true }), makeLayer("dots", { column: "litter_size", width: 40, stem: true }), makeLayer("highlight", { nodeId: genus("Cyrrha"), style: "branches", fill: "#D55E00", label: "Cyrrha", legend: true })];
       break;
+    case "mammals": {
+      const rowOf = new Map((table?.rows || []).map((r) => [r.species, r]));
+      const orders = groupsByColumn(tree, rowOf, "order");
+      const big = orders.filter((g) => g.n >= 30 && g.mono);
+      s.page.widthMM = 180; s.layout.type = "circular"; s.layout.innerRadius = 0.06;
+      s.branches.width = 0.12;
+      s.font.size = 7;
+      s.scales.superorder = { colors: { Afrotheria: "#BDBDBD", Euarchontoglires: "#636363", Laurasiatheria: "#969696", Marsupialia: "#D9D9D9", Monotremata: "#252525", Xenarthra: "#F0F0F0" } };
+      s.layers = [
+        ...big.map((g, i) => makeLayer("highlight", { nodeId: g.mrcaId, style: "branches", fill: ORDER_COLOURS[i % ORDER_COLOURS.length], label: g.value, legend: false })),
+        makeLayer("heatmap", { columns: ["superorder"], cellWidth: 5, gap: 1.5 }),
+        ...big.map((g) => makeLayer("cladeLabel", { nodeId: g.mrcaId, text: `${g.value}`, offset: 4, barWidth: 0.8, fontSize: 6.5 })),
+        ...big.slice(0, 10).map((g, i) => makeLayer("silhouette", { anchor: "attached", nodeId: g.mrcaId, place: "label", height: 14, fill: ORDER_COLOURS[i % ORDER_COLOURS.length], search: PHYLOPIC_NAME[g.value] || g.value, autoFetch: true })),
+      ];
+      break;
+    }
+    case "mammalOrders": {
+      const rowOf = new Map((table?.rows || []).map((r) => [r.species, r]));
+      const orders = groupsByColumn(tree, rowOf, "order").filter((g) => g.n > 1);
+      const supers = groupsByColumn(tree, rowOf, "superorder").filter((g) => g.mono && g.n > 3);
+      s.page.widthMM = 180;
+      s.layout.collapseSize = "species"; s.layout.collapsePerSpecies = 0.012; s.layout.collapseShape = "max";
+      s.layout.tipSpacing = 7.5;
+      s.branches.width = 0.6;
+      s.collapsed = Object.fromEntries(orders.map((g, i) => [g.mrcaId, { label: `${g.value} (${comma(MAMMAL_SPECIES[g.value] || g.n)} spp.)`, species: MAMMAL_SPECIES[g.value] || g.n, fill: ORDER_COLOURS[i % ORDER_COLOURS.length] }]));
+      s.layers = [
+        makeLayer("tipLabels", { fontSize: 6.5, italic: false, labelColumn: "order" }),   // the two one-species orders stay tips
+        ...supers.map((g) => makeLayer("cladeLabel", { nodeId: g.mrcaId, text: g.value, offset: 26, barWidth: 1, fontSize: 7 })),
+        ...orders.filter((g) => (MAMMAL_SPECIES[g.value] || 0) >= 70).map((g) => makeLayer("silhouette", { anchor: "attached", nodeId: g.mrcaId, place: "label", height: 10, fill: "#333333", search: PHYLOPIC_NAME[g.value] || g.value, autoFetch: true })),
+        makeLayer("timeAxis", { label: "Time (Ma)", grid: "bands" }),
+        makeLayer("geoScale", { levels: ["period", "era"] }),
+      ];
+      break;
+    }
     default: break;
   }
   return s;

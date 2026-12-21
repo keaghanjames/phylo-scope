@@ -17,8 +17,15 @@ uploaded: trees and data stay in your browser.
 - **Symbols:** tip and node points mapped to data, support-value symbols by threshold class,
   dashed low-support branches.
 - **Clades:** highlight boxes (plain, rounded, gradient; wedges in circular layouts), colour a clade's
-  branches, collapse to triangles, rotate, reroot, midpoint root, keep only a clade, stretch a clade's spacing,
-  links between taxa.
+  branches, collapse to triangles (all the same height, or sized by the number of species, with a species
+  count you can set when the tree samples only some of them), rotate, reroot, midpoint root, keep only a
+  clade, stretch a clade's spacing, links between taxa. **Tree → Clades from a data column** finds the clade
+  for every group named in a column (order, family, genus…) and collapses, labels, highlights or adds
+  PhyloPic silhouettes to all of them at once.
+- **From phyloScope 1:** ⌘/Ctrl-click to build a group of tips or nodes (phylogenetic diversity, with and
+  without the root path, and MRCA height), ⇧-click for the clade joining two nodes, clickable tip labels,
+  tip search, notes on nodes (saved in Newick), focus on a clade, delete a clade, lineages through time,
+  the Newick source, an editable data table, citation and feedback.
 - **Silhouettes:** search [PhyloPic](https://www.phylopic.org/) by taxon (or upload your own SVG or PNG),
   attach an image to a tip or clade or drag it anywhere, and set its size, colours, outline, rotation and flip.
   Each image's creator and licence are kept, a credits line is written for you, and non-commercial
@@ -53,7 +60,11 @@ npm run test:ui      # mounts the studio in jsdom and clicks through loading, ed
 npm run examples     # renders the example presets to out-examples/*.svg and *.pdf
 ```
 
-The example trees and traits in `public/examples/` are simulated (`npm run make-examples`), not real data.
+The small example trees and traits in `public/examples/` are simulated (`npm run make-examples`), not real data.
+The mammal examples use the DNA-only maximum clade credibility tree of Upham, Esselstyn & Jetz (2019,
+*PLOS Biology* 17: e3000494; data CC0 on Dryad, doi:10.5061/dryad.tb03d03), pruned to its 4,065 living
+species, with orders, families and superorders from the same study's taxonomy. Triangle sizes in the
+"orders as triangles" example use the number of living species per order in that taxonomy.
 
 ## Built with
 

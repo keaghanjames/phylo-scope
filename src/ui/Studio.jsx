@@ -3,11 +3,12 @@ import { parseTreeText } from "../core/io/nexus.js";
 import { toNewick } from "../core/io/newick.js";
 import { parseDelimited, toCSV } from "../core/io/table.js";
 import { assignIds, ladderize, rotate, reroot, midpointRoot, extract, dropTips, findById, descendantTips, isTip, tipNames, annotationKeys, supportOf, countTips } from "../core/tree.js";
-import { renderFigure } from "../core/render.js";
+import { renderFigure, joinTipData } from "../core/render.js";
+import { firstSilhouette } from "./phylopic.js";
 import { sceneToSVG } from "../core/svg.js";
 import { sceneToPDF } from "../core/pdf.js";
 import { figureToR } from "../core/rcode.js";
-import { MultiPanel, SearchBox, NoteEditor, LTTModal, SourceModal, CiteModal, WhatsNewModal, FeedbackModal, DataTableModal } from "./Extras.jsx";
+import { MultiPanel, SearchBox, NoteEditor, LTTModal, SourceModal, CiteModal, WhatsNewModal, FeedbackModal, DataTableModal, GroupsModal } from "./Extras.jsx";
 import { connectingEdges, nodeHeight, cladePD, rootPath, hasLengths, selectionMRCA, withNotes } from "../core/treestats.js";
 import { detectType } from "../core/io/table.js";
 import { defaultSpec, makeLayer, LAYER_TYPES, renameColumn } from "../core/spec.js";
@@ -161,7 +162,19 @@ export default function Studio() {
       const tree = assignIds(ladderize(assignIds(parseTreeText(tt)[0].tree)));
       const table = ex.data ? { ...parseDelimited(await (await fetch(BASE + "examples/" + ex.data)).text()), name: ex.data } : null;
       asrCache.current.clear(); setSelected(null); setActiveLayer(null); setZoom(null);
-      dispatch({ type: "set", fn: { tree, table, spec: presetSpec(ex.id, tree), name: ex.id } });
+      const spec = presetSpec(ex.id, tree, table);
+      dispatch({ type: "set", fn: { tree, table, spec, name: ex.id } });
+      // examples can ask for PhyloPic silhouettes by name; fetch them now, from the user's browser
+      const want = spec.layers.filter((l) => l.type === "silhouette" && l.autoFetch && !l.image);
+      if (want.length) {
+        flash(`Fetching ${want.length} silhouettes from PhyloPic…`);
+        const got = new Map(); const missing = [];
+        await Promise.all(want.map(async (l) => {
+          try { const im = await firstSilhouette(l.search); if (im) got.set(l.id, im); else missing.push(l.search); } catch { missing.push(l.search); }
+        }));
+        setSpec((s) => ({ ...s, layers: s.layers.map((l) => (got.has(l.id) ? { ...l, image: got.get(l.id), autoFetch: false } : l)) }), "example-silhouettes");
+        flash(missing.length ? `PhyloPic didn't return silhouettes for ${missing.join(", ")}; you can pick them in the Layers tab.` : `Added ${got.size} silhouettes from PhyloPic.`, missing.length ? "error" : "info");
+      }
     } catch (e) { flash("Couldn't load the example: " + e.message, "error"); }
   }
   function saveProject() {
@@ -261,6 +274,40 @@ export default function Studio() {
     setActiveLayer(l.id); setTab("layers"); setMenu(null);
     return l;
   }
+  // collapse / label / highlight / add silhouettes for every group named in a data column
+  async function applyGroups(kind, groups) {
+    const PAL = ["#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7", "#999999"];
+    // nested groups: keep the outer one only when collapsing
+    if (kind === "collapse") {
+      setSpec((s) => {
+        const c = { ...s.collapsed };
+        groups.forEach((g) => { if (g.n > 1) c[g.mrcaId] = { ...(c[g.mrcaId] || {}), label: `${g.value} (${g.n})` }; });
+        return { ...s, collapsed: c };
+      });
+      flash(`Collapsed ${groups.filter((g) => g.n > 1).length} clades.`);
+      return;
+    }
+    if (kind === "label") {
+      const ls = groups.map((g) => makeLayer("cladeLabel", { nodeId: g.mrcaId, text: g.value }));
+      setSpec((s) => ({ ...s, layers: [...s.layers, ...ls] })); setTab("layers"); flash(`Added ${ls.length} clade labels.`); return;
+    }
+    if (kind === "highlight") {
+      const ls = groups.map((g, i) => makeLayer("highlight", { nodeId: g.mrcaId, fill: PAL[i % PAL.length], label: g.value, legend: true }));
+      setSpec((s) => ({ ...s, layers: [...ls, ...s.layers] })); setTab("layers"); flash(`Added ${ls.length} highlights.`); return;
+    }
+    if (kind === "silhouette") {
+      flash(`Looking up ${groups.length} silhouettes on PhyloPic…`);
+      const ls = []; const missing = [];
+      for (const g of groups) {
+        let image = null;
+        try { image = await firstSilhouette(g.value); } catch { image = null; }
+        if (!image) missing.push(g.value);
+        ls.push(makeLayer("silhouette", { anchor: "attached", nodeId: g.mrcaId, place: "aligned", search: g.value, image }));
+      }
+      setSpec((s) => ({ ...s, layers: [...s.layers, ...ls] })); setTab("layers");
+      flash(missing.length ? `Added ${ls.length} silhouettes. Pick one by hand for: ${missing.join(", ")}.` : `Added ${ls.length} silhouettes from PhyloPic.`, missing.length ? "error" : undefined);
+    }
+  }
   const guessName = (n) => commonGenus(descendantTips(n).map((t) => t.name)) || "Clade";
   const treeEdit = (fn, keepSel = true) => { asrCache.current.clear(); setDoc((d) => ({ ...d, tree: assignIds(fn(d.tree)) })); if (!keepSel) setSelected(null); };
 
@@ -329,6 +376,8 @@ export default function Studio() {
             <button onClick={() => { setMenu(null); setModal("source"); }}>Newick source…</button>
             <hr />
             <button onClick={() => { setMenu(null); setModal("ltt"); }}>Lineages through time…</button>
+            <hr />
+            <button onClick={() => { setMenu(null); setModal("groups"); }}>Clades from a data column…</button>
           </Menu>
           <button className="ps-btn" onClick={() => pickFile(".csv,.tsv,.txt", loadTableText)}>Load data</button>
           <Menu label="Examples" open={menu === "ex"} onToggle={() => setMenu(menu === "ex" ? null : "ex")}>
@@ -441,6 +490,7 @@ export default function Studio() {
         </aside>
       </div>
 
+      {modal === "groups" && <GroupsModal tree={doc.tree} rowOf={joinTipData(doc.tree, doc.table).map} columns={doc.table ? doc.table.columns.filter((c) => c.type === "discrete").map((c) => c.name) : []} onApply={applyGroups} onClose={() => setModal(null)} />}
       {modal === "ltt" && <LTTModal tree={fig && !fig.error && focusId != null ? findById(doc.tree, focusId) : doc.tree} onClose={() => setModal(null)} />}
       {modal === "source" && <SourceModal tree={doc.tree} notes={doc.spec.notes?.items} onClose={() => setModal(null)} onApply={(t) => { setModal(null); loadTreeText(t, doc.name); }} />}
       {modal === "cite" && <CiteModal onClose={() => setModal(null)} />}
@@ -542,7 +592,11 @@ function FigurePanel({ spec, setSpec, ctx }) {
         {lay.type === "daylight" && <Row label="Daylight passes"><Num value={lay.daylight} onChange={(v) => set("layout.daylight", v ?? 0)} min={0} max={10} step={1} /></Row>}
         {!polar && !unrooted && <Row label="Tip spacing (pt)"><Num value={lay.tipSpacing} onChange={(v) => set("layout.tipSpacing", v)} placeholder="auto" step={0.25} min={1} max={30} /></Row>}
         <Row label="Draw root edge"><Bool value={lay.rootEdge} onChange={(v) => set("layout.rootEdge", v)} /></Row>
-        <Row label="Collapsed clade size (tips)"><Num value={lay.collapseSlots} onChange={(v) => set("layout.collapseSlots", v || 2)} step={0.5} min={1} max={10} /></Row>
+        <Row label="Collapsed clade height" hint="By species count: each triangle is as tall as the number of species it holds"><Select value={lay.collapseSize || "fixed"} onChange={(v) => set("layout.collapseSize", v)} options={[["fixed", "Same for every clade"], ["species", "By species count"]]} /></Row>
+        {(lay.collapseSize || "fixed") === "fixed"
+          ? <Row label="Collapsed clade size (tips)"><Num value={lay.collapseSlots} onChange={(v) => set("layout.collapseSlots", v || 2)} step={0.5} min={1} max={10} /></Row>
+          : <Row label="Tip slots per species" hint="1 = as tall as the uncollapsed clade; smaller values shrink big clades"><Num value={lay.collapsePerSpecies ?? 1} onChange={(v) => set("layout.collapsePerSpecies", Math.max(0.001, v ?? 1))} step={0.01} min={0.01} max={2} /></Row>}
+        <Row label="Triangle shape" hint="Where the far edge sits: the deepest tip, the shallowest tip, or slanted between them"><Select value={lay.collapseShape || "max"} onChange={(v) => set("layout.collapseShape", v)} options={[["max", "To the deepest tip"], ["min", "To the shallowest tip"], ["mixed", "Slanted (shallowest to deepest)"]]} /></Row>
       </Section>
       <Section title="Branches">
         <Row label="Width (pt)"><Num value={br.width} onChange={(v) => set("branches.width", v ?? 0.5)} step={0.05} min={0.1} max={4} /></Row>
@@ -817,6 +871,7 @@ function NodePanel({ node, doc, spec, setSpec, addLayer, treeEdit, guessName, se
             ? <button className="ps-btn" onClick={() => setSpec((s) => { const c = { ...s.collapsed }; delete c[node.id]; return { ...s, collapsed: c }; })}>Expand</button>
             : <button className="ps-btn" onClick={() => setSpec((s) => ({ ...s, collapsed: { ...s.collapsed, [node.id]: { label: `${guessName(node) === "Clade" ? "Clade" : guessName(node)} (${tips.length})` } } }))}>Collapse</button>}
           {isCollapsed && <Row label="Collapsed label"><Text value={isCollapsed.label} onChange={(v) => setSpec((s) => ({ ...s, collapsed: { ...s.collapsed, [node.id]: { ...s.collapsed[node.id], label: v } } }), "coll:" + node.id)} /></Row>}
+          {isCollapsed && <Row label="Species in clade" hint="Leave empty to use the tips in the tree. Set it when the tree samples only some species; used for the label and, with height by species count, the triangle size."><Num value={isCollapsed.species ?? null} placeholder={String(tips.length)} onChange={(v) => setSpec((s) => ({ ...s, collapsed: { ...s.collapsed, [node.id]: { ...s.collapsed[node.id], species: v > 0 ? v : undefined } } }), "colls:" + node.id)} step={1} min={1} max={Math.max(100, tips.length * 10)} /></Row>}
           {isCollapsed && <Row label="Triangle fill"><Color value={isCollapsed.fill || "#BDBDBD"} onChange={(v) => setSpec((s) => ({ ...s, collapsed: { ...s.collapsed, [node.id]: { ...s.collapsed[node.id], fill: v } } }), "collf:" + node.id)} /></Row>}
           <button className="ps-btn" onClick={() => treeEdit((t) => rotate(t, node.id))}>Rotate (swap children)</button>
           <button className="ps-btn" onClick={() => treeEdit((t) => reroot(t, node.id, 0.5), false)}>Reroot on this branch</button>

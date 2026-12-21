@@ -18,7 +18,7 @@ for (const [i, ex] of EXAMPLES.entries()) {
   if (filter && !name.includes(filter)) continue;
   const tree = load(ex.tree);
   const table = ex.data ? parseDelimited(readFileSync("public/examples/" + ex.data, "utf8")) : null;
-  const spec = presetSpec(ex.id, tree);
+  const spec = presetSpec(ex.id, tree, table);
   const t0 = performance.now();
   const fig = renderFigure({ tree, table, spec });
   const ms = Math.round(performance.now() - t0);

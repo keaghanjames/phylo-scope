@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import * as d3 from "d3";
 import { walk, isTip, findById, descendantTips } from "../core/tree.js";
 import { toNewick } from "../core/io/newick.js";
-import { selectionPD, rootPath, selectionMRCA, lttPoints, hasLengths, withNotes } from "../core/treestats.js";
+import { selectionPD, rootPath, selectionMRCA, lttPoints, hasLengths, withNotes, groupsByColumn } from "../core/treestats.js";
 
 const f = (v, d = 3) => (v == null || !isFinite(v) ? "–" : (+v.toFixed(d)).toLocaleString());
 const NOTE_COLORS = ["#D97706", "#16A34A", "#2563EB", "#DB2777", "#7C3AED"];
@@ -289,6 +289,46 @@ export function DataTableModal({ table, tree, onChange, onClose }) {
         </table>
       </div>
       <p className="ps-dim">Blank, NA or – means missing. A column becomes numeric when all its values are numbers.</p>
+    </Modal>
+  );
+}
+
+// Collapse, label or highlight every group named in a data column (orders, families, genera…)
+export function GroupsModal({ tree, rowOf, columns, onApply, onClose }) {
+  const [col, setCol] = useState(columns[0] || "");
+  const [minN, setMinN] = useState(2);
+  const [allowPara, setAllowPara] = useState(false);
+  const groups = useMemo(() => (col ? groupsByColumn(tree, rowOf, col) : []), [tree, rowOf, col]);
+  const [off, setOff] = useState(() => new Set());
+  const usable = (g) => g.n >= minN && (g.mono || allowPara);
+  const chosen = groups.filter((g) => usable(g) && !off.has(g.value));
+  // two groups that share an MRCA (or nest) can't both be collapsed
+  const toggle = (v) => setOff((o) => { const n = new Set(o); if (n.has(v)) n.delete(v); else n.add(v); return n; });
+  if (!columns.length) return <Modal title="Clades from a data column" onClose={onClose}><p>Load a data table with a column that names groups, such as order, family or genus.</p></Modal>;
+  return (
+    <Modal title="Clades from a data column" onClose={onClose} wide>
+      <p className="ps-muted">Find the clade for each group in a column, then collapse, label or highlight them all at once.</p>
+      <div className="ps-groups-ctl">
+        <label>Column <select className="ps-input" value={col} onChange={(e) => { setCol(e.target.value); setOff(new Set()); }}>{columns.map((c) => <option key={c}>{c}</option>)}</select></label>
+        <label>Smallest group <input className="ps-input" type="number" min={1} value={minN} onChange={(e) => setMinN(Math.max(1, Number(e.target.value) || 1))} style={{ width: 64 }} /></label>
+        <label className="ps-check"><input type="checkbox" checked={allowPara} onChange={(e) => setAllowPara(e.target.checked)} /> Include groups that aren&apos;t monophyletic (uses their MRCA)</label>
+      </div>
+      <div className="ps-table-wrap" style={{ maxHeight: 320 }}>
+        <table className="ps-table"><thead><tr><th></th><th>Group</th><th>Tips</th><th>Clade</th></tr></thead>
+          <tbody>{groups.map((g) => (
+            <tr key={g.value} className={usable(g) ? "" : "ps-dim"}>
+              <td><input type="checkbox" disabled={!usable(g)} checked={usable(g) && !off.has(g.value)} onChange={() => toggle(g.value)} /></td>
+              <td>{g.value}</td><td>{g.n}</td>
+              <td>{g.n < 2 ? "single tip" : g.mono ? "monophyletic" : `not monophyletic (${g.intruders} other tip${g.intruders === 1 ? "" : "s"} inside)`}</td>
+            </tr>))}</tbody></table>
+      </div>
+      <div className="ps-actions row" style={{ marginTop: 12 }}>
+        <span className="ps-muted">{chosen.length} selected</span>
+        <button className="ps-btn primary" disabled={!chosen.length} onClick={() => { onApply("collapse", chosen); onClose(); }}>Collapse to triangles</button>
+        <button className="ps-btn" disabled={!chosen.length} onClick={() => { onApply("label", chosen); onClose(); }}>Label clades</button>
+        <button className="ps-btn" disabled={!chosen.length} onClick={() => { onApply("highlight", chosen); onClose(); }}>Highlight clades</button>
+        <button className="ps-btn" disabled={!chosen.length} onClick={() => { onApply("silhouette", chosen); onClose(); }}>Add silhouettes</button>
+      </div>
     </Modal>
   );
 }

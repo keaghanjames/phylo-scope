@@ -139,7 +139,7 @@ function exampleFigures() {
   return EXAMPLES.map((ex) => {
     const tree = assignIds(ladderize(assignIds(parseTreeText(readFileSync("public/examples/" + ex.tree, "utf8"))[0].tree)));
     const table = ex.data ? parseDelimited(readFileSync("public/examples/" + ex.data, "utf8")) : null;
-    return { ex, fig: renderFigure({ tree, table, spec: presetSpec(ex.id, tree) }), tree, table };
+    return { ex, fig: renderFigure({ tree, table, spec: presetSpec(ex.id, tree, table) }), tree, table };
   });
 }
 
@@ -301,7 +301,7 @@ test("R code export: a ggtree script for every example and every layer, which pa
   for (const ex of EXAMPLES) {
     const tree = assignIds(ladderize(assignIds(parseTreeText(readFileSync("public/examples/" + ex.tree, "utf8"))[0].tree)));
     const table = ex.data ? parseDelimited(readFileSync("public/examples/" + ex.data, "utf8")) : null;
-    const spec = presetSpec(ex.id, tree);
+    const spec = presetSpec(ex.id, tree, table);
     const fig = renderFigure({ tree, table, spec });
     const r = figureToR({ tree, table, spec, fig, name: ex.id });
     assert.ok(/p <- ggtree\(tree/.test(r), ex.id + " draws with ggtree");
@@ -336,5 +336,40 @@ test("R code export: a ggtree script for every example and every layer, which pa
       const res = spawnSync("Rscript", ["-e", `invisible(parse("${f}"))`], { encoding: "utf8" });
       assert.equal(res.status, 0, `${id}.R parses in R: ${res.stderr}`);
     }
+  }
+});
+
+test("collapsed triangles sized by species, groups from a column, and the mammal examples", async () => {
+  const { groupsByColumn } = await import("../src/core/treestats.js");
+  const { figureToR } = await import("../src/core/rcode.js");
+  const tree = assignIds(ladderize(assignIds(parseTreeText(readFileSync("public/examples/simulated_48taxa.tre", "utf8"))[0].tree)));
+  const table = parseDelimited(readFileSync("public/examples/simulated_48taxa_traits.csv", "utf8"));
+  const T = tipNames(tree); const genus = (g) => mrcaByNames(tree, T.filter((x) => x.startsWith(g + "_")));
+  const spec = defaultSpec();
+  spec.collapsed = { [genus("Antea")]: { label: "A" }, [genus("Hesper")]: { label: "H", species: 40 } };
+  const slots = (s) => { const f = renderFigure({ tree, table, spec: s }); return Object.fromEntries(f.geom.tips.filter((t) => t.collapsed).map((t) => [t.id, t])); };
+  spec.layout.collapseSize = "fixed"; spec.layout.collapseSlots = 2;
+  const fixed = renderFigure({ tree, table, spec });
+  spec.layout.collapseSize = "species"; spec.layout.collapsePerSpecies = 1;
+  const bySp = renderFigure({ tree, table, spec });
+  assert.ok(bySp.height > fixed.height, "species-sized triangles take more room");
+  assert.ok(slots(spec)); // renders
+  const r = figureToR({ tree, table, spec, fig: bySp, name: "t" });
+  assert.match(r, /scaleClade\(p, node = cl\d, scale = 3\.3333?\)/); // Hesper: 40 species over 12 tips
+  assert.ok(r.indexOf("scaleClade(p, node = cl") < r.indexOf("p <- collapse("), "every scaleClade comes before the first collapse");
+  assert.match(r, /tip_y_all <- /);
+  // groups by column
+  const rowOf = new Map(table.rows.map((x) => [x.species, x]));
+  const hab = groupsByColumn(tree, rowOf, "habitat");
+  assert.ok(hab.length === 3 && hab.some((g) => !g.mono));
+  // mammal examples load and render
+  const mt = assignIds(ladderize(assignIds(parseTreeText(readFileSync("public/examples/mammals_upham2019.tre", "utf8"))[0].tree)));
+  const mtab = parseDelimited(readFileSync("public/examples/mammals_upham2019.csv", "utf8"));
+  assert.equal(tipNames(mt).length, 4065);
+  const orders = groupsByColumn(mt, new Map(mtab.rows.map((x) => [x.species, x])), "order");
+  assert.equal(orders.length, 27); assert.ok(orders.every((g) => g.mono));
+  for (const id of ["mammals", "mammalOrders"]) {
+    const f = renderFigure({ tree: mt, table: mtab, spec: presetSpec(id, mt, mtab) });
+    assert.ok(!f.error && f.width > 0, id);
   }
 });

@@ -73,3 +73,24 @@ export function withNotes(tree, notes) {
   walk(t, (n) => { const note = notes?.[n.id]; if (note?.text) n.annotations = { ...(n.annotations || {}), note: note.text.replace(/["\]]/g, "'") }; });
   return t;
 }
+
+// Groups named by a data column (e.g. order or genus): the MRCA of each group's tips and whether
+// the group is monophyletic. `rowOf` maps a tip name to its data row.
+export function groupsByColumn(root, rowOf, col) {
+  const byVal = new Map();
+  walk(root, (n) => {
+    if (!isTip(n)) return;
+    const v = rowOf.get(n.name)?.[col];
+    if (v == null || v === "") return;
+    if (!byVal.has(String(v))) byVal.set(String(v), []);
+    byVal.get(String(v)).push(n);
+  });
+  const out = [];
+  byVal.forEach((tips, value) => {
+    const id = tips.length === 1 ? tips[0].id : mrca(root, tips.map((t) => t.id));
+    const node = findById(root, id);
+    let inside = 0; walk(node, (n) => { if (isTip(n)) inside++; });
+    out.push({ value, n: tips.length, mrcaId: id, intruders: inside - tips.length, mono: inside === tips.length });
+  });
+  return out.sort((a, b) => b.n - a.n || a.value.localeCompare(b.value));
+}

@@ -1,3 +1,4 @@
+import { parseSilhouetteSVG, silhouettePreview } from "../core/silhouette.js";
 // Minimal PhyloPic API (v2) client, run from the user's browser.
 // Docs: https://www.phylopic.org/articles/api-recipes  ·  every call carries the current `build`.
 const API = "https://api.phylopic.org";
@@ -70,4 +71,31 @@ export async function fetchVector(url) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`Couldn't download the vector file (${r.status})`);
   return r.text();
+}
+
+// Crop the viewBox to the drawn shapes, so "Height" is the animal's height and not the file's padded canvas
+export function tighten(image) {
+  if (!image || image.raster || typeof document === "undefined") return image;
+  try {
+    const host = document.createElement("div");
+    host.style.cssText = "position:absolute;left:-9999px;top:0;width:10px;height:10px;overflow:hidden";
+    host.innerHTML = silhouettePreview(image, "#000", 10).replace("<svg ", "<svg overflow=\"visible\" ").replace(/(<svg[^>]*>)/, "$1<g>").replace(/<\/svg>$/, "</g></svg>");
+    document.body.appendChild(host);
+    const b = host.querySelector("svg > g").getBBox();
+    host.remove();
+    if (!(b.width > 0 && b.height > 0)) return image;
+    const pad = Math.max(b.width, b.height) * 0.01;
+    return { ...image, viewBox: [b.x - pad, b.y - pad, b.width + 2 * pad, b.height + 2 * pad].map((v) => +v.toFixed(3)) };
+  } catch { return image; }
+}
+
+// The first PhyloPic silhouette for a name, ready to use as a layer image (null when there is none)
+export async function firstSilhouette(name) {
+  const r = await searchTaxa(name);
+  if (!r.matches.length) return null;
+  const { images } = await imagesForTaxon(r.matches[0].uuid, 0);
+  const img = images.find((i) => i.vector);
+  if (!img) return null;
+  const parsed = parseSilhouetteSVG(await fetchVector(img.vector));
+  return { ...tighten(parsed), uuid: img.uuid, name: img.name, attribution: img.attribution, contributor: img.contributor, license: img.license, page: img.page, source: "phylopic" };
 }

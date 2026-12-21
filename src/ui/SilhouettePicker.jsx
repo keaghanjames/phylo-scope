@@ -1,22 +1,7 @@
 import { useState } from "react";
 import { parseSilhouetteSVG, silhouettePreview, describeLicense, rasterSilhouette } from "../core/silhouette.js";
-import { searchTaxa, imagesForTaxon, fetchVector } from "./phylopic.js";
+import { searchTaxa, imagesForTaxon, fetchVector, tighten } from "./phylopic.js";
 
-// Crop the viewBox to the drawn shapes, so "Height" is the animal's height and not the file's padded canvas
-function tighten(image) {
-  if (!image || image.raster || typeof document === "undefined") return image;
-  try {
-    const host = document.createElement("div");
-    host.style.cssText = "position:absolute;left:-9999px;top:0;width:10px;height:10px;overflow:hidden";
-    host.innerHTML = silhouettePreview(image, "#000", 10).replace("<svg ", "<svg overflow=\"visible\" ").replace(/(<svg[^>]*>)/, "$1<g>").replace(/<\/svg>$/, "</g></svg>");
-    document.body.appendChild(host);
-    const b = host.querySelector("svg > g").getBBox();
-    host.remove();
-    if (!(b.width > 0 && b.height > 0)) return image;
-    const pad = Math.max(b.width, b.height) * 0.01;
-    return { ...image, viewBox: [b.x - pad, b.y - pad, b.width + 2 * pad, b.height + 2 * pad].map((v) => +v.toFixed(3)) };
-  } catch { return image; }
-}
 
 export default function SilhouettePicker({ layer, onChange, hint }) {
   const [query, setQuery] = useState(layer.search || hint || "");

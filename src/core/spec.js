@@ -34,7 +34,7 @@ export function defaultSpec() {
     font: { family: "Helvetica", size: 7 },
     layout: {
       type: "rectangular", direction: "right", branchLengths: "lengths",
-      openAngle: 10, rotation: 0, innerRadius: 0, tipSpacing: null, rootEdge: 0, daylight: 3, collapseSlots: 2, rounding: 0.5, curveLength: 1,
+      openAngle: 10, rotation: 0, innerRadius: 0, tipSpacing: null, rootEdge: 0, daylight: 3, collapseSlots: 2, collapseSize: "fixed", collapsePerSpecies: 1, collapseShape: "max", rounding: 0.5, curveLength: 1,
     },
     branches: {
       color: "#000000", width: 0.6, lineCap: "butt",

@@ -38,11 +38,12 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
 
   // ---------------------------------------------------------------- tree
   // ggtree draws the first tip at the bottom, so children are written in reverse (and ggtree is
-  // told not to ladderize) to keep phyloScope's top-to-bottom order.
+  // told not to ladderize) to keep phyloScope's top-to-bottom order. Circular layouts start at the
+  // first tip and run anticlockwise in both, so their order is kept as it is.
   const t2 = clone(tree);
   let anySupport = false;
   walk(t2, (n) => {
-    if (n.children?.length) n.children.reverse();
+    if (n.children?.length && !polar) n.children.reverse();
     if (!isTip(n)) {
       const s = supportOf(n, "auto");
       if (s != null) { n.annotations = { ...(n.annotations || {}), support: s }; anySupport = true; }
@@ -53,7 +54,10 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
   const nwk = writeNewick(t2, hasAnn);
   const fullTips = []; walk(tree, (n) => { if (isTip(n)) fullTips.push(n.name); });
   const N = fullTips.length;
-  const yOfTip = new Map(fullTips.map((nm, i) => [nm, N - i]));
+  // ggtree's y for each tip: rectangular layouts run bottom-up (children were reversed above), circular
+  // ones keep phyloScope's order. With collapsed or stretched clades the app's slot positions are used.
+  const slotsN = g.nSlots || N;
+  const yOfTip = new Map((g.tips && g.tips.length ? g.tips.map((t) => [t.name, polar ? t.pos + 0.5 : slotsN + 0.5 - t.pos]) : fullTips.map((nm, i) => [nm, polar ? i + 1 : N - i])));
 
   // ---------------------------------------------------------------- data
   const join = joinTipData(tree, table);
@@ -79,7 +83,7 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
   const treeSpanPt = (g.maxDepth || 1) * kx;
   const tipsDisp = (g.tips || []).filter((t) => !t.collapsed && yOfTip.has(t.name));
   const yAtPos = (pos) => { // ggtree y for a position along our tip axis
-    if (!tipsDisp.length) return N + 0.5 - pos;
+    if (!tipsDisp.length) return polar ? pos + 0.5 : slotsN + 0.5 - pos;
     let a = tipsDisp[0], b = tipsDisp[tipsDisp.length - 1];
     for (let i = 0; i < tipsDisp.length - 1; i++) if (pos >= tipsDisp[i].pos && pos <= tipsDisp[i + 1].pos) { a = tipsDisp[i]; b = tipsDisp[i + 1]; break; }
     const ya = yOfTip.get(a.name), yb = yOfTip.get(b.name);
@@ -212,6 +216,18 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
     branchScale = `scale_colour_manual(values = c("0" = ${rs(hex(br.color))}, ${branchClades.map((l, i) => `"${i + 1}" = ${rs(hex(l.fill))}`).join(", ")}), guide = "none")`;
   }
 
+  // text angle for a clade label on a circular tree: radial, flipped on the left so it never reads upside down
+  function polarAngle(id, tangential = false) {
+    let node = null; walk(tree, (n) => { if (n.id === id) node = n; });
+    const names = new Set(node ? descendantTips(node).map((t) => t.name) : []);
+    const ps = (g.tips || []).filter((t) => names.has(t.name)).map((t) => t.pos);
+    if (!ps.length) return "";
+    const mid = (Math.min(...ps) + Math.max(...ps)) / 2;
+    let deg = ((g.start + mid / g.nSlots * g.span) * 180 / Math.PI) % 360; if (deg < 0) deg += 360;
+    if (tangential) { const down = deg > 180; return `, angle = ${num(down ? deg + 90 : deg - 90, 4)}, hjust = 0.5, vjust = ${down ? 1 : 0}`; }
+    const flip = deg > 90 && deg < 270;
+    return `, angle = ${num(flip ? deg - 180 : deg, 4)}, hjust = ${flip ? 1 : 0}, vjust = 0.5`;
+  }
   function tipPair(id) {
     let node = null; walk(tree, (n) => { if (n.id === id) node = n; });
     if (!node) return "NA";
@@ -255,18 +271,38 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
   if (polar && lay.rotation) w(`p <- rotate_tree(p, ${num(lay.rotation, 4)})`);
   if (polar && lay.innerRadius) w(`p <- p + xlim(${num(-(g.r0 || 0) / kx, 4)}, NA)   # empty centre`);
 
-  // collapsed clades and stretched clades
-  Object.entries(S.collapsed || {}).forEach(([id, c]) => {
-    const pair = tipPair(Number(id)); if (pair === "NA") return;
-    w(`n <- node_of(c(${pair}))`,
-      `p <- collapse(p, node = n, mode = "max", fill = ${rs(hex(c.fill || "#BDBDBD"))}, colour = ${rs(hex(br.color))})`,
-      `p <- p + annotate("text", x = max(p$data$x[p$data$isTip], na.rm = TRUE), y = p$data$y[p$data$node == n], label = ${rs(c.label || "")}, hjust = ${lay.direction === "left" ? 1.1 : -0.1}, size = ps_pt(${fs(fontSize)}), family = ${rs(family)})`);
-  });
+  // stretched clades, then collapsed clades: every scaleClade() must run before the first collapse()
   Object.entries(S.scaled || {}).forEach(([id, f]) => {
     const pair = tipPair(Number(id)); if (pair === "NA" || f === 1) return;
     w(`p <- scaleClade(p, node = node_of(c(${pair})), scale = ${num(f, 3)})`);
   });
-  w("tip_y <- with(subset(p$data, isTip & !is.na(x)), setNames(y, label))   # tip positions, used to place tracks and labels");
+  const colls = [];
+  Object.entries(S.collapsed || {}).forEach(([id, c]) => {
+    const pair = tipPair(Number(id)); if (pair === "NA") return;
+    let node = null; walk(tree, (x) => { if (x.id === Number(id)) node = x; });
+    const nTips = descendantTips(node).length;
+    const nSp = Number(c.species) > 0 ? Number(c.species) : nTips;
+    const slots = lay.collapseSize === "species" ? Math.max(1, nSp * (lay.collapsePerSpecies ?? 1)) : (lay.collapseSlots || 2);
+    colls.push({ v: `cl${colls.length + 1}`, pair, c, sc: slots / nTips, nSp, slots });
+  });
+  const anyScaled = Object.values(S.scaled || {}).some((f) => f !== 1) || colls.some((c) => Math.abs(c.sc - 1) > 1e-6);
+  if (colls.length) {
+    w("# collapsed clades: each is first rescaled so its triangle has the height it has in phyloScope");
+    colls.forEach(({ v, pair, sc, nSp, slots }) => {
+      w(`${v} <- node_of(c(${pair}))`);
+      if (Math.abs(sc - 1) > 1e-6) w(`p <- scaleClade(p, node = ${v}, scale = ${num(sc, 4)})   # ${lay.collapseSize === "species" ? `sized for ${nSp} species` : `${num(slots, 3)} tips tall`}`);
+    });
+  }
+  if (anyScaled) w("p$data$y <- p$data$y - min(p$data$y[p$data$isTip]) + 1   # scaleClade() leaves a gap below the tree; close it");
+  w("tip_y_all <- with(subset(p$data, isTip), setNames(y, label))   # every tip, before collapse() hides some");
+  if (colls.length) {
+    colls.forEach(({ v, c, nSp }) => {
+      w(`p <- collapse(p, node = ${v}, mode = ${rs(lay.collapseShape || "max")}, fill = ${rs(hex(c.fill || "#BDBDBD"))}, colour = ${rs(hex(br.color))})`,
+        `p <- p + annotate("text", x = max(p$data$x[p$data$isTip], na.rm = TRUE), y = p$data$y[p$data$node == ${v}], label = ${rs(c.label || `${nSp} spp.`)}, hjust = ${lay.direction === "left" ? 1.1 : -0.1}, size = ps_pt(${fs(fontSize)}), family = ${rs(family)})`);
+    });
+  }
+  w("tip_y <- with(subset(p$data, isTip & !is.na(x)), setNames(y, label))   # tip positions, used to place tracks and labels",
+    "y_top <- max(p$data$y, na.rm = TRUE) + 0.5   # top edge of the tree");
 
   // time axis background bands / grid
   const ticks = (() => {
@@ -280,7 +316,7 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
       "under <- function(p) { n <- length(p$layers); p$layers <- p$layers[c(n, seq_len(n - 1))]; p }");
     if (axis.grid === "bands") {
       const sorted = [...ticks].sort((a, b) => a.x - b.x);
-      for (let i = 0; i < sorted.length - 1; i += 2) w(`p <- under(p + annotate("rect", xmin = ${num(sorted[i].x, 6)}, xmax = ${num(sorted[i + 1].x, 6)}, ymin = 0.5, ymax = ${N + 0.5}, fill = ${rs(hex(axis.gridColor))}, alpha = 0.5))`);
+      for (let i = 0; i < sorted.length - 1; i += 2) w(`p <- under(p + annotate("rect", xmin = ${num(sorted[i].x, 6)}, xmax = ${num(sorted[i + 1].x, 6)}, ymin = 0.5, ymax = y_top, fill = ${rs(hex(axis.gridColor))}, alpha = 0.5))`);
     } else {
       w(`p <- under(p + geom_vline(xintercept = c(${ticks.map((t) => num(t.x, 6)).join(", ")}), colour = ${rs(hex(axis.gridColor))}, linewidth = ps_lw(0.4)${axis.grid === "dashed" ? ", linetype = \"dashed\"" : ""}))`);
     }
@@ -381,14 +417,21 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
           // drawn directly, at the same place as in phyloScope
           const X = (uPt) => num(uPt / kx - (g.rootEdgeUnits || 0), 6);
           w("", `# clade label: ${l.text}`,
-            `yr <- range(tip_y[c(${pair})]) + c(-0.35, 0.35)`,
+            `yr <- range(tip_y_all[c(${pair})]) + c(-0.35, 0.35)`,
             `p <- p + annotate("segment", x = ${X(uBar)}, xend = ${X(uBar)}, y = yr[1], yend = yr[2], colour = ${rs(hex(l.color))}, linewidth = ps_lw(${num(l.barWidth, 3)})) +`,
             `  annotate("text", x = ${X(uBar + l.barWidth / 2 + l.textOffset)}, y = mean(yr), label = ${rs(l.text)}, colour = ${rs(hex(l.color))}, size = ps_pt(${fs(l.fontSize || fontSize)}), fontface = ${rs(face)}, family = ${rs(family)}, ${l.rotate ? "angle = 270, hjust = 0.5, vjust = 0" : "hjust = 0, vjust = 0.5"})`);
           break;
         }
+        if (polar) {
+          // the bar from geom_cladelab; the text placed here so it sits at the middle of the clade
+          w("", `# clade label: ${l.text}`,
+            `p <- p + geom_cladelab(node = node_of(c(${pair})), label = "", align = TRUE, offset = ${num(offPt, 4)} * u, barsize = ps_lw(${num(l.barWidth, 3)}), barcolour = ${rs(hex(l.color))})`,
+            `p <- p + annotate("text", x = max(p$data$x, na.rm = TRUE) + ${num(offPt + l.textOffset + l.barWidth / 2, 4)} * u, y = mean(range(tip_y_all[c(${pair})])), label = ${rs(l.text)}, colour = ${rs(hex(l.color))}, size = ps_pt(${fs(l.fontSize || fontSize)}), fontface = ${rs(face)}, family = ${rs(family)}${polarAngle(l.nodeId, !!l.rotate)})`);
+          break;
+        }
         w("", `# clade label: ${l.text}`,
           `p <- p + geom_cladelab(node = node_of(c(${pair})), label = ${rs(l.text)}, align = TRUE, offset = ${num(offPt, 4)} * u, offset.text = ${num(l.textOffset + l.barWidth / 2, 3)} * u,`,
-          `  barsize = ps_lw(${num(l.barWidth, 3)}), barcolour = ${rs(hex(l.color))}, textcolour = ${rs(hex(l.color))}, fontsize = ps_pt(${fs(l.fontSize || fontSize)}), fontface = ${rs(face)}, family = ${rs(family)}${l.rotate ? ", angle = 270, hjust = 0.5" : ""})`);
+          `  barsize = ps_lw(${num(l.barWidth, 3)}), barcolour = ${rs(hex(l.color))}, textcolour = ${rs(hex(l.color))}, fontsize = ps_pt(${fs(l.fontSize || fontSize)}), fontface = ${rs(face)}, family = ${rs(family)}${l.rotate ? ", angle = 270, hjust = 0.5" : polar ? polarAngle(l.nodeId) : ""})`);
         break;
       }
       case "heatmap":
@@ -427,7 +470,7 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
             const hh = num((l.barHeight ?? 0.7) / 2, 3);
             w(`p <- p + geom_rect(data = ${k}, aes(xmin = ${bx("pmax(pmin(0, v), " + num(dlo, 6) + ")")}, xmax = ${bx("pmax(0, v)")}, ymin = y - ${hh}, ymax = y + ${hh}${mapped ? ", fill = f" : ""}),`,
               `  ${mapped ? "" : `fill = ${rs(hex(l.fill))}, `}colour = NA, inherit.aes = FALSE)`);
-            if (cart) w(`p <- p + annotate("segment", x = ${bx("max(0, " + num(dlo, 6) + ")")}, xend = ${bx("max(0, " + num(dlo, 6) + ")")}, y = 0.5, yend = ${N + 0.5}, linewidth = ps_lw(0.3))`);
+            if (cart) w(`p <- p + annotate("segment", x = ${bx("max(0, " + num(dlo, 6) + ")")}, xend = ${bx("max(0, " + num(dlo, 6) + ")")}, y = 0.5, yend = y_top, linewidth = ps_lw(0.3))`);
           } else {
             w(`p <- p + geom_point(data = ${k}, aes(x = ${bx("v")}, y = y${mapped ? ", fill = f" : ""}), ${mapped ? "shape = 21, colour = NA" : `colour = ${rs(hex(l.fill))}`}, size = ps_pt(${fs(l.size)}), inherit.aes = FALSE)`);
             if (l.stem) w(`p <- p + geom_segment(data = ${k}, aes(x = ${bx(num(dlo, 6))}, xend = ${bx("v")}, y = y, yend = y), colour = "#999999", linewidth = ps_lw(0.4), inherit.aes = FALSE)`);
@@ -477,7 +520,7 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
         break;
       }
       case "scaleBar": {
-        w("", "# scale bar", `p <- p + geom_treescale(${l.length ? `width = ${num(l.length, 4)}, ` : ""}linesize = ps_lw(${num(l.width, 3)}), fontsize = ps_pt(${fs(fontSize)}))`);
+        w("", "# scale bar", `p <- p + geom_treescale(${l.length ? `width = ${num(l.length, 4)}, ` : ""}${l.label && String(l.label).trim() !== String(l.length) ? `label = ${rs(l.label)}, offset.label = -0.8, ` : ""}linesize = ps_lw(${num(l.width, 3)}), fontsize = ps_pt(${fs(fontSize)}))`);
         break;
       }
       case "silhouette": {
@@ -517,8 +560,8 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
   // ---------------------------------------------------------------- axes, geological scale, theme
   if (axis && !unrooted && !polar) {
     const lab = axis.label || (axis.mode === "time" ? "Time" : "Distance");
-    if (axis.mode === "time") w("", "# time axis", `p <- p + scale_x_continuous(breaks = c(${ticks.map((t) => num(t.x, 6)).join(", ")}), labels = c(${ticks.map((t) => num(t.t, 6)).join(", ")}), name = ${rs(lab)}) + theme_tree2()`);
-    else w("", "# distance axis", `p <- p + scale_x_continuous(breaks = c(${ticks.map((t) => num(t.x, 6)).join(", ")}), name = ${rs(lab)}) + theme_tree2()`);
+    if (axis.mode === "time") w("", "# time axis", `p <- p + scale_x_continuous(breaks = c(${ticks.map((t) => num(t.x, 6)).join(", ")}), labels = c(${ticks.map((t) => num(t.t, 6)).join(", ")}), name = ${rs(lab)}) + theme_tree2() +\n  guides(x = guide_axis(cap = "both")) + theme(axis.text.x = element_text(size = ${fs(fontSize)}), axis.title.x = element_text(size = ${fs(fontSize)}))   # axis line stops at the end ticks (ggplot2 >= 3.5)`);
+    else w("", "# distance axis", `p <- p + scale_x_continuous(breaks = c(${ticks.map((t) => num(t.x, 6)).join(", ")}), name = ${rs(lab)}) + theme_tree2() +\n  guides(x = guide_axis(cap = "both")) + theme(axis.text.x = element_text(size = ${fs(fontSize)}), axis.title.x = element_text(size = ${fs(fontSize)}))   # axis line stops at the end ticks (ggplot2 >= 3.5)`);
   }
   if (geoL && !polar && !unrooted && (!lay.direction || lay.direction === "right") && (!axis || axis.mode === "time")) {
     // drawn as rectangles under the tips (same ICS table and colours as phyloScope)
@@ -563,6 +606,7 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
   w("", "# ---- Theme ----",
     `p <- p + theme(text = element_text(family = ${rs(family)}, size = ${num(fontSize, 3)}),`,
     `  legend.position = ${rs(legendPos)}, legend.text = element_text(size = ${num(S.legend?.fontSize || fontSize, 3)}), legend.title = element_text(size = ${num(S.legend?.fontSize || fontSize, 3)}, face = "bold"),`,
+    `  legend.key.size = unit(${num(1.3 * (S.legend?.fontSize || fontSize), 3)}, "pt"), legend.key.spacing.y = unit(1, "pt"), legend.margin = margin(0, 0, 0, 0), legend.box.spacing = unit(6, "pt"), legend.spacing.y = unit(4, "pt"),   # compact legends, as in phyloScope, so the tree gets the same width`,
     `  plot.margin = margin(${num(S.page.margin, 3)}, ${num(S.page.margin, 3)}, ${num(S.page.margin, 3)}, ${num(S.page.margin, 3)}, "pt")${S.page.background && S.page.background !== "none" ? `, plot.background = element_rect(fill = ${rs(hex(S.page.background))}, colour = NA)` : ""})`);
 
   const wmm = num(fig.width / PT_PER_MM, 4), hmm = num(fig.height / PT_PER_MM, 4);
