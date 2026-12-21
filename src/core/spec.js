@@ -18,6 +18,7 @@ export const LAYER_TYPES = {
   taxaLinks: { name: "Taxa links", defaults: { links: [], color: "#D55E00", width: 0.8, curvature: 0.5, opacity: 0.8, dashed: false } },
   timeAxis: { name: "Time axis", defaults: { mode: "time", rootAge: null, label: "Time (Ma)", ticks: 5, grid: "none", gridColor: "#DDDDDD" } },
   scaleBar: { name: "Scale bar", defaults: { length: null, label: "", width: 0.6 } },
+  textBox: { name: "Text box", defaults: { text: "Text", x: null, y: null, width: 0, font: null, fontSize: null, color: "#000000", bold: false, italic: false, align: "left", lineHeight: 1.25, fill: "none", stroke: "none", strokeWidth: 0.5, radius: 0, padding: 3, opacity: 1 } },
   silhouette: { name: "Silhouette", defaults: { image: null, anchor: "free", nodeId: null, place: "label", x: null, y: null, offsetX: 0, offsetY: 0, height: 18, fill: "#000000", stroke: "none", strokeWidth: 0.5, opacity: 1, rotate: 0, flipX: false, flipY: false, search: "" } },
   geoScale: { name: "Geological timescale", defaults: { levels: ["epoch", "period"], height: 9, labels: "auto", bands: false, bandOpacity: 0.12 } },
 };

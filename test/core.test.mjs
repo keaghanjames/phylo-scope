@@ -373,3 +373,18 @@ test("collapsed triangles sized by species, groups from a column, and the mammal
     assert.ok(!f.error && f.width > 0, id);
   }
 });
+
+test("text boxes: wrapped text with an outline, in SVG, PDF and R", async () => {
+  const { figureToR } = await import("../src/core/rcode.js");
+  const tree = assignIds(ladderize(assignIds(parseTreeText(readFileSync("public/examples/simulated_48taxa.tre", "utf8"))[0].tree)));
+  const spec = defaultSpec();
+  spec.layers = [makeLayer("tipLabels"), makeLayer("textBox", { text: "Source: a long credit line that should wrap onto more than one line", x: 20, y: 20, width: 90, stroke: "#333333", fill: "#EEEEEE", radius: 3 })];
+  const fig = renderFigure({ tree, table: null, spec });
+  const svg = sceneToSVG(fig);
+  assert.ok((svg.match(/<text[^>]*>[^<]*(credit|wrap|line)/g) || []).length >= 2, "wrapped into several lines");
+  const meta = fig.silhouettes.find((m) => m.kind === "text");
+  assert.equal(meta.box[0], 20); assert.equal(meta.box[2], 90);
+  assert.ok(sceneToPDF(fig).output().length > 1000);
+  const r = figureToR({ tree, table: null, spec, fig, name: "t" });
+  assert.match(r, /# text box/); assert.match(r, /annotate\("rect"/); assert.match(r, /Source: a long credit/);
+});

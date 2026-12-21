@@ -163,8 +163,28 @@ LAYER_FIELDS.silhouette = [
   { key: "flipY", label: "Flip upside down", type: "bool" },
 ];
 
+LAYER_FIELDS.textBox = [
+  { key: "text", label: "Text", type: "textarea" },
+  { key: "x", label: "Left edge (pt)", type: "number", min: 0, max: 750, step: 0.5, placeholder: "auto" },
+  { key: "y", label: "Top edge (pt)", type: "number", min: 0, max: 1200, step: 0.5, placeholder: "auto" },
+  { key: "width", label: "Box width (pt, 0 = fit the text)", type: "number", min: 0, max: 750, step: 1 },
+  { key: "font", label: "Font", type: "select", options: [[null, "Same as the figure"], ["Helvetica", "Helvetica"], ["Times", "Times"], ["Courier", "Courier"]] },
+  { key: "fontSize", label: "Font size (pt)", type: "number", min: 3, max: 48, step: 0.5, placeholder: "auto" },
+  { key: "color", label: "Text colour", type: "color" },
+  { key: "bold", label: "Bold", type: "bool" },
+  { key: "italic", label: "Italic", type: "bool" },
+  { key: "align", label: "Alignment", type: "select", options: [["left", "Left"], ["center", "Centre"], ["right", "Right"]] },
+  { key: "lineHeight", label: "Line spacing", type: "number", min: 0.8, max: 3, step: 0.05 },
+  { key: "fill", label: "Box fill", type: "colorOrNone" },
+  { key: "stroke", label: "Box outline", type: "colorOrNone" },
+  { key: "strokeWidth", label: "Outline width (pt)", type: "number", min: 0, max: 5, step: 0.05, when: (l) => l.stroke && l.stroke !== "none" },
+  { key: "radius", label: "Corner radius (pt)", type: "number", min: 0, max: 20, step: 0.5 },
+  { key: "padding", label: "Padding (pt)", type: "number", min: 0, max: 30, step: 0.5 },
+  { key: "opacity", label: "Opacity", type: "number", min: 0, max: 1, step: 0.01 },
+];
+
 export const LAYER_GROUPS = [
-  ["Labels", ["tipLabels", "nodeLabels", "cladeLabel"]],
+  ["Labels", ["tipLabels", "nodeLabels", "cladeLabel", "textBox"]],
   ["Symbols", ["tipPoints", "nodePoints", "supportSymbols", "pies"]],
   ["Clades", ["highlight", "taxaLinks", "silhouette"]],
   ["Data tracks", ["heatmap", "bars", "dots"]],

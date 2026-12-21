@@ -22,6 +22,7 @@ const MAMMAL_SPECIES = {Rodentia:2354,Chiroptera:1282,Eulipotyphla:484,Primates:
 const PHYLOPIC_NAME = { Cetartiodactyla: "Artiodactyla", Eulipotyphla: "Erinaceus", Chiroptera: "Chiroptera", Didelphimorphia: "Didelphis", Diprotodontia: "Macropodidae", Dasyuromorphia: "Dasyuridae", Afrosoricida: "Tenrecidae" };
 const ORDER_COLOURS = ["#E69F00", "#56B4E9", "#009E73", "#D55E00", "#0072B2", "#CC79A7", "#8C6D31", "#6A51A3", "#E7298A", "#66A61E", "#1B9E77", "#7570B3"];
 const comma = (n) => n.toLocaleString("en-US");
+const UPHAM_CREDIT = "Tree: Upham, Esselstyn & Jetz (2019) PLOS Biology 17: e3000494. DNA-only MCC tree, pruned to 4,065 living species; from the authors' MamPhy repository (also on VertLife and Dryad).";
 
 export function presetSpec(id, tree, table = null) {
   const T = tipNames(tree);
@@ -90,6 +91,7 @@ export function presetSpec(id, tree, table = null) {
         makeLayer("heatmap", { columns: ["superorder"], cellWidth: 5, gap: 1.5 }),
         ...big.map((g) => makeLayer("cladeLabel", { nodeId: g.mrcaId, text: `${g.value}`, offset: 4, barWidth: 0.8, fontSize: 6.5 })),
         ...big.slice(0, 10).map((g, i) => makeLayer("silhouette", { anchor: "attached", nodeId: g.mrcaId, place: "label", height: 14, fill: ORDER_COLOURS[i % ORDER_COLOURS.length], search: PHYLOPIC_NAME[g.value] || g.value, autoFetch: true })),
+        makeLayer("textBox", { text: UPHAM_CREDIT, x: 12, y: 12, width: 150, fontSize: 5.5, fill: "#F7F7F5", stroke: "#9E9E9E", strokeWidth: 0.4, radius: 2, padding: 4 }),
       ];
       break;
     }
@@ -108,6 +110,7 @@ export function presetSpec(id, tree, table = null) {
         ...orders.filter((g) => (MAMMAL_SPECIES[g.value] || 0) >= 70).map((g) => makeLayer("silhouette", { anchor: "attached", nodeId: g.mrcaId, place: "label", height: 10, fill: "#333333", search: PHYLOPIC_NAME[g.value] || g.value, autoFetch: true })),
         makeLayer("timeAxis", { label: "Time (Ma)", grid: "bands" }),
         makeLayer("geoScale", { levels: ["period", "era"] }),
+        makeLayer("textBox", { text: UPHAM_CREDIT, x: 366, y: 652, width: 132, fontSize: 5.5, fill: "#F7F7F5", stroke: "#9E9E9E", strokeWidth: 0.4, radius: 2, padding: 4 }),
       ];
       break;
     }

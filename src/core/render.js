@@ -54,7 +54,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
   const css = FONTS[font].css;
   const mkId = idFactory();
   const join = joinTipData(tree, table);
-  const UNROOTED_OK = new Set(["tipLabels", "nodeLabels", "supportSymbols", "tipPoints", "nodePoints", "pies", "scaleBar", "highlight", "silhouette"]);
+  const UNROOTED_OK = new Set(["tipLabels", "nodeLabels", "supportSymbols", "tipPoints", "nodePoints", "pies", "scaleBar", "highlight", "silhouette", "textBox"]);
   const isUnrooted = S.layout.type === "unrooted" || S.layout.type === "daylight";
   // unrooted layouts have no tip axis, so tracks, boxes, clade bars and time axes don't apply
   const layers = S.layers.filter((l) => l.visible && (!isUnrooted || (UNROOTED_OK.has(l.type) && (l.type !== "highlight" || l.style === "branches"))));
@@ -1123,6 +1123,47 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
     });
     root.push(el("g", { id: mkId("silhouettes") }, els));
   }
+
+  // ------------------------------------------------ text boxes (free text placed anywhere on the page)
+  let textTop = 0;
+  L("textBox").forEach((l) => {
+    const fam = l.font && l.font in FONTS ? l.font : font;
+    const size = l.fontSize || baseSize, lh = size * (l.lineHeight || 1.25), pad = Math.max(0, l.padding ?? 3);
+    const tw = (str) => textWidth(str, size, fam, l.italic, l.bold);
+    // lines: the user's own line breaks, wrapped to the box width when one is set
+    const lines = [];
+    String(l.text ?? "").split("\n").forEach((para) => {
+      if (!(l.width > 0)) { lines.push(para); return; }
+      const maxW = Math.max(10, l.width - 2 * pad);
+      let cur = "";
+      para.split(/\s+/).filter(Boolean).forEach((word) => {
+        const t = cur ? cur + " " + word : word;
+        if (cur && tw(t) > maxW) { lines.push(cur); cur = word; } else cur = t;
+      });
+      lines.push(cur);
+    });
+    const textW = Math.max(0, ...lines.map(tw));
+    const bw = l.width > 0 ? l.width : textW + 2 * pad, bh = lines.length * lh + 2 * pad - (lh - size) ;
+    const x = l.x ?? m, y = l.y ?? (m + textTop);
+    if (l.x == null && l.y == null) textTop += bh + 4;
+    const kids = [];
+    const hasFill = l.fill && l.fill !== "none", hasStroke = l.stroke && l.stroke !== "none" && l.strokeWidth > 0;
+    if (hasFill || hasStroke) {
+      const r = Math.max(0, Math.min(l.radius || 0, bw / 2, bh / 2));
+      const d = r > 0
+        ? `M${r2(x + r)} ${r2(y)}H${r2(x + bw - r)}A${r2(r)} ${r2(r)} 0 0 1 ${r2(x + bw)} ${r2(y + r)}V${r2(y + bh - r)}A${r2(r)} ${r2(r)} 0 0 1 ${r2(x + bw - r)} ${r2(y + bh)}H${r2(x + r)}A${r2(r)} ${r2(r)} 0 0 1 ${r2(x)} ${r2(y + bh - r)}V${r2(y + r)}A${r2(r)} ${r2(r)} 0 0 1 ${r2(x + r)} ${r2(y)}Z`
+        : `M${r2(x)} ${r2(y)}H${r2(x + bw)}V${r2(y + bh)}H${r2(x)}Z`;
+      kids.push(el("path", { d, fill: hasFill ? hex(l.fill) : "none", ...(hasStroke ? { stroke: hex(l.stroke), "stroke-width": l.strokeWidth, "stroke-linejoin": "round" } : { stroke: "none" }) }));
+    }
+    const anchor = l.align === "center" ? "middle" : l.align === "right" ? "end" : "start";
+    const tx = l.align === "center" ? x + bw / 2 : l.align === "right" ? x + bw - pad : x + pad;
+    lines.forEach((line, i) => {
+      if (!line) return;
+      kids.push(el("text", { x: r2(tx), y: r2(y + pad + size * 0.8 + i * lh), ...tf(size, { italic: l.italic, bold: l.bold, color: l.color, anchor }), "font-family": FONTS[fam].css }, null, line));
+    });
+    root.push(el("g", { id: mkId("text-" + String(l.text || "box").slice(0, 24)), ...(l.opacity < 1 ? { opacity: l.opacity } : {}) }, kids));
+    silMeta.push({ id: l.id, cx: x, cy: y, box: [x, y, bw, bh], kind: "text", lines });
+  });
 
   // ------------------------------------------------ time axis / scale bar / geo
   let bottomY = cs.contentBottom + 2;

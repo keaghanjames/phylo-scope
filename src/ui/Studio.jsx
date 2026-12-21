@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { parseTreeText } from "../core/io/nexus.js";
 import { toNewick } from "../core/io/newick.js";
 import { parseDelimited, toCSV } from "../core/io/table.js";
@@ -59,6 +59,8 @@ const commonGenus = (names) => {
   return g.length && g.every((x) => x === g[0]) ? g[0] : null;
 };
 
+const MIN_ZOOM = 0.05, MAX_ZOOM = 500;
+
 export default function Studio() {
   const [st, dispatch] = useReducer(docReducer, null, () => ({ doc: loadStored()?.doc || null, past: [], future: [], lastKey: null }));
   const doc = st.doc; // { tree, table, spec, name }
@@ -66,7 +68,7 @@ export default function Studio() {
   const [hover, setHover] = useState(null);
   const [tab, setTab] = useState("layers");
   const [activeLayer, setActiveLayer] = useState(null);
-  const [zoom, setZoom] = useState(null); // null = fit
+  const [view, setView] = useState(null); // null = fit the page; else { z, ox, oy }: zoom and the figure point at the canvas's top-left corner
   const [msg, setMsg] = useState(null);
   const [showPaste, setShowPaste] = useState(false);
   const [menu, setMenu] = useState(null);
@@ -120,13 +122,35 @@ export default function Studio() {
     catch (e) { console.error(e); return { error: e.message }; }
   }, [doc, asrCache, focusId]);
 
-  const fitZoom = useMemo(() => {
-    if (!fig || fig.error) return 1;
-    return Math.max(0.2, Math.min((canvasSize.w - 60) / fig.width, (canvasSize.h - 100) / fig.height, 3));
+  // The canvas is a window onto the figure: the drawing is one SVG sized to the canvas whose viewBox
+  // follows the view, so zooming deep into a large tree stays cheap and sharp.
+  const fitView = useMemo(() => {
+    if (!fig || fig.error) return { z: 1, ox: 0, oy: 0 };
+    const z = Math.max(0.05, Math.min((canvasSize.w - 60) / fig.width, (canvasSize.h - 100) / fig.height, 3));
+    return { z, ox: -(canvasSize.w / z - fig.width) / 2, oy: -30 / z };
   }, [fig, canvasSize]);
-  const z = zoom ?? fitZoom;
+  const v = view ?? fitView;
+  const z = v.z;
+  const clampView = useCallback((nv) => {
+    if (!fig || fig.error) return nv;
+    const cw = canvasSize.w / nv.z, ch = canvasSize.h / nv.z, keep = 60 / nv.z; // keep a strip of the page in sight
+    return { z: nv.z, ox: Math.min(Math.max(nv.ox, keep - cw), fig.width - keep), oy: Math.min(Math.max(nv.oy, keep - ch), fig.height - keep) };
+  }, [fig, canvasSize]);
+  const viewBox = `${+v.ox.toFixed(4)} ${+v.oy.toFixed(4)} ${+(canvasSize.w / z).toFixed(4)} ${+(canvasSize.h / z).toFixed(4)}`;
 
-  const svgString = useMemo(() => (fig && !fig.error ? sceneToSVG(fig, { pretty: false, displayWidth: fig.width * z, displayHeight: fig.height * z, standalone: false }) : ""), [fig, z]);
+  const svgString = useMemo(() => (fig && !fig.error ? sceneToSVG(fig, { pretty: false, standalone: false }) : ""), [fig]);
+  const drawRef = useRef(null);
+  // the drawing is put in place by hand, so React never rewrites it and only its viewBox changes on pan and zoom
+  const applyView = () => {
+    const el = drawRef.current?.firstElementChild; if (!el) return;
+    el.setAttribute("viewBox", viewBox); el.setAttribute("width", String(canvasSize.w)); el.setAttribute("height", String(canvasSize.h));
+    el.setAttribute("preserveAspectRatio", "xMinYMin meet");
+  };
+  useLayoutEffect(() => {
+    if (!drawRef.current) return;
+    drawRef.current.innerHTML = svgString; applyView();
+  }, [svgString, fig?.error, doc == null]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(applyView, [viewBox, canvasSize]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ------------------------------------------------------------ loading
   function loadTreeText(text, name) {
@@ -161,7 +185,7 @@ export default function Studio() {
       const tt = await (await fetch(BASE + "examples/" + ex.tree)).text();
       const tree = assignIds(ladderize(assignIds(parseTreeText(tt)[0].tree)));
       const table = ex.data ? { ...parseDelimited(await (await fetch(BASE + "examples/" + ex.data)).text()), name: ex.data } : null;
-      asrCache.current.clear(); setSelected(null); setActiveLayer(null); setZoom(null);
+      asrCache.current.clear(); setSelected(null); setActiveLayer(null); setView(null);
       const spec = presetSpec(ex.id, tree, table);
       dispatch({ type: "set", fn: { tree, table, spec, name: ex.id } });
       // examples can ask for PhyloPic silhouettes by name; fetch them now, from the user's browser
@@ -312,11 +336,47 @@ export default function Studio() {
   const treeEdit = (fn, keepSel = true) => { asrCache.current.clear(); setDoc((d) => ({ ...d, tree: assignIds(fn(d.tree)) })); if (!keepSel) setSelected(null); };
 
   // ------------------------------------------------------------ canvas interaction
-  const onWheel = (e) => {
-    if (!(e.ctrlKey || e.metaKey)) return;
-    e.preventDefault();
-    setZoom((zz) => Math.max(0.1, Math.min(8, (zz ?? fitZoom) * (e.deltaY < 0 ? 1.1 : 1 / 1.1))));
+  // zoom keeps the point under the cursor (or the centre of the view) where it is
+  const zoomTo = (next, clientX, clientY) => {
+    const cr = canvasRef.current?.getBoundingClientRect();
+    const px = cr && clientX != null ? clientX - cr.left : canvasSize.w / 2, py = cr && clientY != null ? clientY - cr.top : canvasSize.h / 2;
+    const nz = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next));
+    const fx = v.ox + px / v.z, fy = v.oy + py / v.z;
+    setView(clampView({ z: nz, ox: fx - px / nz, oy: fy - py / nz }));
   };
+  const onWheel = (e) => {
+    if (e.target.closest?.(".ps-zoom")) return;
+    e.preventDefault();
+    if (!(e.ctrlKey || e.metaKey)) { // plain scroll (or two fingers on a trackpad) moves the view
+      const k = e.deltaMode === 1 ? 16 : 1;
+      const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * k, dy = (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * k;
+      setView(clampView({ ...v, ox: v.ox + dx / z, oy: v.oy + dy / z }));
+      return;
+    }
+    const step = Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * (e.deltaMode === 1 ? 0.04 : 0.0025));
+    zoomTo(z * step, e.clientX, e.clientY);
+  };
+
+  // pan: hold the left button on the canvas and drag (a drag doesn't count as a click)
+  const panRef = useRef(null);
+  const [panning, setPanning] = useState(false);
+  const onPanDown = (e) => {
+    if (e.button !== 0 || e.target.closest?.(".ps-hit-sil, .ps-zoom, .ps-focus-back, button, input, select, textarea")) return;
+    panRef.current = { x: e.clientX, y: e.clientY, v0: v, moved: false, id: e.pointerId };
+  };
+  const onPanMove = (e) => {
+    const p = panRef.current; if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    if (!p.moved && Math.hypot(dx, dy) < 4) return;
+    if (!p.moved) { p.moved = true; setPanning(true); canvasRef.current.setPointerCapture?.(p.id); }
+    setView(clampView({ z: p.v0.z, ox: p.v0.ox - dx / p.v0.z, oy: p.v0.oy - dy / p.v0.z }));
+  };
+  const onPanUp = () => {
+    const p = panRef.current; panRef.current = null;
+    if (p?.moved) { setPanning(false); dragged.current = true; setTimeout(() => { dragged.current = false; }, 0); }
+  };
+  const dragged = useRef(false);
+  const swallowClickAfterPan = (e) => { if (dragged.current) { e.stopPropagation(); e.preventDefault(); dragged.current = false; } };
   useEffect(() => {
     const el = canvasRef.current; if (!el) return;
     el.addEventListener("wheel", onWheel, { passive: false });
@@ -329,7 +389,7 @@ export default function Studio() {
     e.stopPropagation(); e.preventDefault();
     const l = doc.spec.layers.find((x) => x.id === meta.id); if (!l) return;
     setActiveLayer(l.id); setTab("layers");
-    dragRef.current = { id: l.id, x0: e.clientX, y0: e.clientY, free: l.anchor === "free", ox: l.anchor === "free" ? (l.x ?? meta.cx) : (l.offsetX || 0), oy: l.anchor === "free" ? (l.y ?? meta.cy) : (l.offsetY || 0) };
+    dragRef.current = { id: l.id, x0: e.clientX, y0: e.clientY, free: l.anchor === "free" || l.type === "textBox", ox: l.anchor === "free" || l.type === "textBox" ? (l.x ?? meta.cx) : (l.offsetX || 0), oy: l.anchor === "free" || l.type === "textBox" ? (l.y ?? meta.cy) : (l.offsetY || 0) };
     e.currentTarget.setPointerCapture?.(e.pointerId);
   };
   const moveDrag = (e) => {
@@ -355,6 +415,36 @@ export default function Studio() {
   }), [doc, selected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ------------------------------------------------------------ render
+  // hit targets (nodes, tip labels, silhouettes): memoised so panning only changes the viewBox
+  const H = useRef({}); H.current = { clickNode, startDrag, moveDrag, endDrag, setHover };
+  const hitLayer = useMemo(() => {
+    if (!fig || fig.error || !fig.nodeMeta) return null;
+    const h = H.current;
+    return (
+      <>
+        {(fig.silhouettes || []).map((sm) => (
+          <rect key={sm.id} x={sm.box[0]} y={sm.box[1]} width={sm.box[2]} height={sm.box[3]}
+            className={"ps-hit-sil" + (activeLayer === sm.id ? " sel" : "")}
+            onPointerDown={(e) => H.current.startDrag(e, sm)} onPointerMove={(e) => H.current.moveDrag(e)} onPointerUp={() => H.current.endDrag()} onPointerCancel={() => H.current.endDrag()}
+            onClick={(e) => e.stopPropagation()}><title>Drag to move</title></rect>
+        ))}
+        {overlay.edges.map(([a, b], i) => <path key={"e" + i} className="ps-hit-path" d={edgePath(a, b)} />)}
+        {overlay.marks.map(([id, cls]) => { const m = fig.nodeMeta.get(id); return m ? <circle key={cls + id} className={cls} cx={m.xy[0]} cy={m.xy[1]} r={7 / z} /> : null; })}
+        {[...fig.nodeMeta.entries()].filter(([, m]) => m.labelPoly).map(([id, m]) => (
+          <polygon key={"l" + id} points={m.labelPoly.map((q) => q.join(",")).join(" ")} className={"ps-hit-label" + (id === selected ? " sel" : "")}
+            onMouseEnter={() => h.setHover(id)} onMouseLeave={() => H.current.setHover(null)}
+            onClick={(e) => { e.stopPropagation(); H.current.clickNode(id, e); }} />
+        ))}
+        {[...fig.nodeMeta.entries()].map(([id, m]) => (
+          <circle key={id} cx={m.xy[0]} cy={m.xy[1]} r={6 / z}
+            className={"ps-hit-node" + (id === selected ? " sel" : "") + (m.tip ? " tip" : "")}
+            onMouseEnter={() => H.current.setHover(id)} onMouseLeave={() => H.current.setHover(null)}
+            onClick={(e) => { e.stopPropagation(); H.current.clickNode(id, e); }} />
+        ))}
+      </>
+    );
+  }, [fig, z, selected, activeLayer, overlay]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!doc) return <Welcome onExample={loadExample} onOpen={() => pickFile(".nwk,.tre,.tree,.nex,.nexus,.nxs,.txt", loadTreeText)} onPaste={() => setShowPaste(true)} showPaste={showPaste} setShowPaste={setShowPaste} loadTreeText={loadTreeText} msg={msg} onProject={openProject} />;
 
   const spec = doc.spec;
@@ -425,46 +515,30 @@ export default function Studio() {
           </div>
         </aside>
 
-        <section className="ps-canvas" ref={canvasRef} onClick={() => { setSelected(null); setMulti(new Set()); }}>
+        <section className={"ps-canvas" + (panning ? " panning" : "")} ref={canvasRef} onClick={() => { setSelected(null); setMulti(new Set()); }}
+          onClickCapture={swallowClickAfterPan} onPointerDown={onPanDown} onPointerMove={onPanMove} onPointerUp={onPanUp} onPointerCancel={onPanUp}>
           {focusId != null && <button type="button" className="ps-focus-back" onClick={(e) => { e.stopPropagation(); setFocusId(null); }}>↩ Full tree</button>}
           {fig?.error && <div className="ps-error">Couldn't draw the figure: {fig.error}</div>}
           {fig && !fig.error && (
-            <div className="ps-page-wrap">
-              <div className="ps-page" style={{ width: fig.width * z, height: fig.height * z }}>
-                <div className="ps-svg" dangerouslySetInnerHTML={{ __html: svgString }} />
-                <svg className="ps-hit" width={fig.width * z} height={fig.height * z} viewBox={`0 0 ${fig.width} ${fig.height}`}>
-                  {(fig.silhouettes || []).map((sm) => (
-                    <rect key={sm.id} x={sm.box[0]} y={sm.box[1]} width={sm.box[2]} height={sm.box[3]}
-                      className={"ps-hit-sil" + (activeLayer === sm.id ? " sel" : "")}
-                      onPointerDown={(e) => startDrag(e, sm)} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
-                      onClick={(e) => e.stopPropagation()}><title>Drag to move</title></rect>
-                  ))}
-                  {overlay.edges.map(([a, b], i) => <path key={"e" + i} className="ps-hit-path" d={edgePath(a, b)} />)}
-                  {overlay.marks.map(([id, cls]) => { const m = fig.nodeMeta.get(id); return m ? <circle key={cls + id} className={cls} cx={m.xy[0]} cy={m.xy[1]} r={Math.max(4, 7 / z)} /> : null; })}
-                  {[...fig.nodeMeta.entries()].filter(([, m]) => m.labelPoly).map(([id, m]) => (
-                    <polygon key={"l" + id} points={m.labelPoly.map((q) => q.join(",")).join(" ")} className={"ps-hit-label" + (id === selected ? " sel" : "")}
-                      onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}
-                      onClick={(e) => { e.stopPropagation(); clickNode(id, e); }} />
-                  ))}
-                  {[...fig.nodeMeta.entries()].map(([id, m]) => (
-                    <circle key={id} cx={m.xy[0]} cy={m.xy[1]} r={Math.max(3.5, 6 / z)}
-                      className={"ps-hit-node" + (id === selected ? " sel" : "") + (m.tip ? " tip" : "")}
-                      onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(null)}
-                      onClick={(e) => { e.stopPropagation(); clickNode(id, e); }} />
-                  ))}
-                </svg>
-                {hover != null && fig.nodeMeta.get(hover) && (
-                  <div className="ps-tip" style={{ left: fig.nodeMeta.get(hover).xy[0] * z + 10, top: fig.nodeMeta.get(hover).xy[1] * z - 10 }}>{describeNode(hover)}</div>
-                )}
-              </div>
+            <div className="ps-page">
+              <svg className="ps-paper" width={canvasSize.w} height={canvasSize.h} viewBox={viewBox} preserveAspectRatio="xMinYMin meet" aria-hidden="true">
+                <rect x={0} y={0} width={fig.width} height={fig.height} />
+              </svg>
+              <div className="ps-svg" ref={drawRef} />
+              <svg className="ps-hit" width={canvasSize.w} height={canvasSize.h} viewBox={viewBox} preserveAspectRatio="xMinYMin meet">
+                {hitLayer}
+              </svg>
+              {hover != null && fig.nodeMeta.get(hover) && (
+                <div className="ps-tip" style={{ left: (fig.nodeMeta.get(hover).xy[0] - v.ox) * z + 10, top: (fig.nodeMeta.get(hover).xy[1] - v.oy) * z - 10 }}>{describeNode(hover)}</div>
+              )}
             </div>
           )}
           <div className="ps-zoom" onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => setZoom(Math.max(0.1, z / 1.25))}>−</button>
+            <button onClick={() => zoomTo(z / 1.5)}>−</button>
             <span>{Math.round(z * 100 * (96 / 72))}%</span>
-            <button onClick={() => setZoom(Math.min(8, z * 1.25))}>+</button>
-            <button onClick={() => setZoom(null)}>Fit</button>
-            <button onClick={() => setZoom(1)} title="Show at physical size">1:1</button>
+            <button onClick={() => zoomTo(z * 1.5)}>+</button>
+            <button onClick={() => setView(null)}>Fit</button>
+            <button onClick={() => zoomTo(1)} title="Show at physical size">1:1</button>
             {fig && !fig.error && <span className="ps-dim">{(fig.width / 72 * 25.4).toFixed(0)} × {(fig.height / 72 * 25.4).toFixed(0)} mm</span>}
           </div>
           {msg && <div className={"ps-toast " + msg.kind}>{msg.text}</div>}
@@ -484,7 +558,7 @@ export default function Studio() {
               <p><b>⇧+click</b> a second node to select the clade that joins them. <b>⌘/Ctrl+click</b> to build a group and see its phylogenetic diversity.</p>
               <p>Add labels, symbols, data tracks and time scales in <b>Layers</b>. Load a CSV with tip names in the first column in <b>Data</b>.</p>
               <p>Set the figure width in millimetres and fonts in points in <b>Figure</b>; exports come out at that size.</p>
-              <p className="ps-dim">Ctrl/⌘ + scroll to zoom. Your work is kept in this browser; use Project → Save to keep a file.</p>
+              <p className="ps-dim">Ctrl/⌘ + scroll (or pinch) to zoom; drag with the left button to move around. Your work is kept in this browser; use Project → Save to keep a file.</p>
             </div>
           )}
         </aside>
@@ -651,6 +725,7 @@ function LayersPanel({ spec, setSpec, active, setActive, addLayer, ctx }) {
     if (l.type === "cladeLabel" || l.type === "highlight") return `${base}: ${l.text || l.label || ctx.describeNode(l.nodeId)}`;
     if (l.type === "heatmap") return `${base}: ${(l.columns || []).join(", ") || "no columns"}`;
     if (l.type === "silhouette") return `${base}: ${l.image?.name || "not chosen yet"}`;
+    if (l.type === "textBox") return `${base}: ${String(l.text || "").split("\n")[0].slice(0, 40)}`;
     if (l.column) return `${base}: ${l.column}`;
     return base;
   };

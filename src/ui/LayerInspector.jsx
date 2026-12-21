@@ -31,6 +31,7 @@ function Field({ f, value, set, ctx, layer }) {
   switch (f.type) {
     case "number": return <Row label={f.label}><Num value={value} onChange={set} step={f.step} min={f.min} max={f.max} placeholder={f.placeholder} /></Row>;
     case "text": return <Row label={f.label}><Text value={value} onChange={set} placeholder={f.placeholder} /></Row>;
+    case "textarea": return <div className="ps-row ps-row-stack"><label className="ps-row-label">{f.label}</label><textarea className="ps-input ps-textarea" rows={4} value={value ?? ""} onChange={(e) => set(e.target.value)} /></div>;
     case "bool": return <Row label={f.label}><Bool value={value} onChange={set} /></Row>;
     case "select": return <Row label={f.label}><Select value={value} onChange={set} options={f.options} numeric={f.numeric} /></Row>;
     case "color": return <Row label={f.label}><Color value={value} onChange={set} /></Row>;

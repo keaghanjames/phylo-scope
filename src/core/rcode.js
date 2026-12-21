@@ -523,6 +523,26 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
         w("", "# scale bar", `p <- p + geom_treescale(${l.length ? `width = ${num(l.length, 4)}, ` : ""}${l.label && String(l.label).trim() !== String(l.length) ? `label = ${rs(l.label)}, offset.label = -0.8, ` : ""}linesize = ps_lw(${num(l.width, 3)}), fontsize = ps_pt(${fs(fontSize)}))`);
         break;
       }
+      case "textBox": {
+        const meta = (fig.silhouettes || []).find((s) => s.id === l.id);
+        if (!meta || !String(l.text || "").trim()) break;
+        const [bx, by, bw, bh] = meta.box;
+        const pad = Math.max(0, l.padding ?? 3), size = l.fontSize || fontSize;
+        const tl = pageToData(bx, by), br2 = pageToData(bx + bw, by + bh);
+        const ax = l.align === "center" ? bx + bw / 2 : l.align === "right" ? bx + bw - pad : bx + pad;
+        const at = pageToData(ax, by + pad);
+        if (!at) { notes.push("A text box isn't placed by the script for this layout."); break; }
+        const face = l.italic && l.bold ? "bold.italic" : l.italic ? "italic" : l.bold ? "bold" : "plain";
+        const fam = l.font ? ({ Helvetica: "sans", Times: "serif", Courier: "mono" }[l.font] || family) : family;
+        w("", `# text box`);
+        const hasFill = l.fill && l.fill !== "none", hasStroke = l.stroke && l.stroke !== "none" && l.strokeWidth > 0;
+        if ((hasFill || hasStroke) && tl && br2 && g.kind === "cart" && (!lay.direction || lay.direction === "right")) {
+          w(`p <- p + annotate("rect", xmin = ${num(tl[0], 6)}, xmax = ${num(br2[0] + (br2[0] - tl[0]) * 0.06, 6)}, ymin = ${num(br2[1] - ((meta.lines || [1]).length * size * 0.15) / (g.ky || 10), 5)}, ymax = ${num(tl[1], 5)}, fill = ${hasFill ? rs(hex(l.fill)) : "NA"}, colour = ${hasStroke ? rs(hex(l.stroke)) : "NA"}, linewidth = ps_lw(${num(hasStroke ? l.strokeWidth : 0, 3)}))`);
+        } else if (hasFill || hasStroke) notes.push("A text box's outline and fill aren't drawn by the script for this layout; its text is.");
+        if (tl && br2 && g.kind === "cart") w(`p <- p + expand_limits(x = c(${num(tl[0], 6)}, ${num(br2[0], 6)}), y = c(${num(tl[1], 5)}, ${num(br2[1], 5)}))`);
+        w(`p <- p + annotate("text", x = ${num(at[0], 6)}, y = ${num(at[1], 5)}, label = ${rs((meta.lines || [String(l.text)]).join("\n"))}, hjust = ${l.align === "center" ? 0.5 : l.align === "right" ? 1 : 0}, vjust = 1, lineheight = ${num((l.lineHeight || 1.25) * 0.85, 3)}, colour = ${rs(hex(l.color))}, size = ps_pt(${fs(size)}), fontface = ${rs(face)}, family = ${rs(fam)})`);
+        break;
+      }
       case "silhouette": {
         const im = l.image; if (!im) break;
         const meta = (fig.silhouettes || []).find((s) => s.id === l.id);

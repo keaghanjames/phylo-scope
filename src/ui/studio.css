@@ -88,14 +88,14 @@
 .ps-level { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
 .ps-level-name { flex: 1; min-width: 0; max-width: none; }
 
-.ps-canvas { position: relative; overflow: auto; background: #e9e7e1; background-image: radial-gradient(#d8d5cc 1px, transparent 1px); background-size: 18px 18px; }
-.ps-page-wrap { min-width: 100%; min-height: 100%; display: flex; align-items: flex-start; justify-content: center; padding: 30px 30px 70px; box-sizing: border-box; width: max-content; }
-.ps-page { position: relative; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 8px 30px rgba(0,0,0,.08); flex: 0 0 auto; }
-.ps-svg, .ps-hit { position: absolute; inset: 0; }
+.ps-canvas { position: relative; overflow: hidden; touch-action: none; background: #e9e7e1; background-image: radial-gradient(#d8d5cc 1px, transparent 1px); background-size: 18px 18px; }
+.ps-page { position: absolute; inset: 0; overflow: hidden; }
+.ps-svg, .ps-hit, .ps-paper { position: absolute; left: 0; top: 0; }
+.ps-paper rect { fill: #fff; filter: drop-shadow(0 1px 2px rgba(0,0,0,.14)) drop-shadow(0 6px 18px rgba(0,0,0,.08)); }
 .ps-svg svg { display: block; }
 .ps-hit-node { fill: transparent; stroke: transparent; cursor: pointer; }
-.ps-hit-node:hover { fill: rgba(31,111,92,.18); stroke: var(--ps-accent); stroke-width: 0.6; }
-.ps-hit-node.sel { fill: rgba(31,111,92,.25); stroke: var(--ps-accent); stroke-width: 1; }
+.ps-hit-node:hover { fill: rgba(31,111,92,.18); stroke: var(--ps-accent); stroke-width: 1.2; }
+.ps-hit-node.sel { fill: rgba(31,111,92,.25); stroke: var(--ps-accent); stroke-width: 2; }
 .ps-tip { position: absolute; pointer-events: none; background: rgba(31,35,40,.92); color: #fff; font-size: 11.5px; padding: 3px 7px; border-radius: 4px; white-space: nowrap; z-index: 5; }
 .ps-zoom { position: sticky; bottom: 12px; left: 12px; float: left; display: inline-flex; align-items: center; gap: 4px; background: #fff; border: 1px solid var(--ps-line); border-radius: 8px; padding: 4px 6px; box-shadow: 0 2px 8px rgba(0,0,0,.08); margin: -50px 0 0 12px; }
 .ps-zoom button { border: none; background: none; cursor: pointer; font: inherit; padding: 2px 6px; border-radius: 4px; }
@@ -138,8 +138,8 @@
 .ps-build { font-weight: 400; font-size: 11px; color: var(--ps-dim); margin-left: 2px; font-family: ui-monospace, Menlo, monospace; }
 
 .ps-hit-sil { fill: transparent; stroke: transparent; cursor: move; }
-.ps-hit-sil:hover { stroke: var(--ps-accent); stroke-width: 0.6; stroke-dasharray: 2 2; }
-.ps-hit-sil.sel { stroke: var(--ps-accent); stroke-width: 0.8; stroke-dasharray: 2 2; }
+.ps-hit-sil:hover { stroke: var(--ps-accent); stroke-width: 1.2; stroke-dasharray: 4 4; }
+.ps-hit-sil.sel { stroke: var(--ps-accent); stroke-width: 1.6; stroke-dasharray: 4 4; }
 .ps-sil { padding: 6px 0 4px; display: grid; gap: 6px; }
 .ps-sil-current { display: flex; gap: 8px; align-items: center; }
 .ps-sil-thumb { width: 56px; height: 56px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--ps-line); border-radius: 6px; background: #fff; flex: 0 0 auto; }
@@ -173,7 +173,7 @@
 .ps-search-res .ps-mini { margin-top: 4px; align-self: flex-start; font-style: normal; }
 .ps-mark-match { fill: rgba(239,68,68,.15); stroke: #EF4444; stroke-width: 1; pointer-events: none; }
 .ps-mark-multi { fill: rgba(124,58,237,.18); stroke: #7C3AED; stroke-width: 1.2; pointer-events: none; }
-.ps-hit-path { fill: none; stroke: #7C3AED; stroke-width: 2.4; stroke-opacity: .45; stroke-linejoin: round; pointer-events: none; }
+.ps-hit-path { fill: none; stroke: #7C3AED; stroke-width: 4; stroke-opacity: .45; stroke-linejoin: round; pointer-events: none; }
 .ps-multi h3 { color: #7C3AED; }
 .ps-multi-list { list-style: none; padding: 0; margin: 0 0 8px; display: flex; flex-direction: column; gap: 3px; max-height: 200px; overflow: auto; }
 .ps-multi-list li { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-style: italic; background: #F5F3FF; border-radius: 4px; padding: 2px 6px; }
@@ -214,3 +214,8 @@
 .ps-table tr.ps-dim td { color: var(--ps-dim); }
 .ps-muted { color: var(--ps-dim); font-size: 12.5px; margin: 0; }
 .ps-check { font-size: 12.5px; color: var(--ps-ink); }
+.ps-canvas { cursor: grab; }
+.ps-canvas.panning, .ps-canvas.panning * { cursor: grabbing !important; user-select: none; }
+.ps-hit * { vector-effect: non-scaling-stroke; }
+.ps-row-stack { flex-direction: column; align-items: stretch; gap: 4px; }
+.ps-textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-size: 12.5px; line-height: 1.4; padding: 6px 8px; min-height: 64px; }
