@@ -1,11 +1,13 @@
 // Writes an R script that redraws the current figure with ggtree (plus ggtreeExtra, ggnewscale,
-// deeptime, phytools and rphylopic where the figure needs them). The script is self-contained:
+// phytools and rphylopic where the figure needs them). The script is self-contained:
 // the tree and the data are embedded, and positions set in points on the page are converted to
 // tree units at the figure's size.
 import * as d3 from "d3";
 import { walk, isTip, descendantTips, supportOf, clone } from "./tree.js";
 import { joinTipData } from "./render.js";
 import { makeColorScale, hex } from "./scales.js";
+import { GEO } from "./geo.js";
+import { textWidth } from "./metrics.js";
 
 const PT_PER_MM = 72 / 25.4;
 const rs = (s) => JSON.stringify(String(s ?? "")); // R double-quoted string
@@ -237,8 +239,8 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
 
   const axis = layers.find((l) => l.type === "timeAxis");
   const geoL = layers.find((l) => l.type === "geoScale");
-  const timeMode = !polar && !unrooted && ((axis && axis.mode === "time") || geoL);
-  if (timeMode) w("p <- revts(p)   # time runs from the root (negative) to the present (0)");
+  // Time is shown by relabelling the axis (x stays distance from the root): revts() would move
+  // ggtreeExtra's tracks to the wrong side of the tree.
   if (lay.direction === "left" && !polar && !unrooted) w("p <- p + scale_x_reverse()");
   if (lay.direction === "down" && !polar && !unrooted) w("p <- p + coord_flip() + scale_x_reverse() + scale_y_reverse()");
   if (lay.direction === "up" && !polar && !unrooted) w("p <- p + coord_flip() + scale_y_reverse()");
@@ -262,7 +264,7 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
     if (!axis || unrooted) return [];
     const depth = g.maxDepth - (g.rootEdgeUnits || 0);
     const rootAge = axis.mode === "time" && axis.rootAge ? axis.rootAge : depth;
-    return d3.scaleLinear().domain([0, rootAge]).nice(axis.ticks || 5).ticks(axis.ticks || 5).filter((t) => t <= rootAge + 1e-9).map((t) => ({ t, x: axis.mode !== "time" ? t : timeMode ? -t * depth / rootAge : depth - t * depth / rootAge }));
+    return d3.scaleLinear().domain([0, rootAge]).nice(axis.ticks || 5).ticks(axis.ticks || 5).filter((t) => t <= rootAge + 1e-9).map((t) => ({ t, x: axis.mode !== "time" ? t : depth - t * depth / rootAge }));
   })();
   if (axis && axis.grid !== "none" && ticks.length) {
     w("# background guides from the time axis (moved under the tree)",
@@ -444,7 +446,6 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
         const meta = (fig.silhouettes || []).find((s) => s.id === l.id);
         const xy = meta ? pageToData(meta.cx, meta.cy) : null;
         if (!xy) { notes.push(`The silhouette "${im.name}" isn't placed by the script for this layout.`); break; }
-        if (timeMode) xy[0] -= (g.maxDepth - (g.rootEdgeUnits || 0)); // revts() puts the present at 0
         const hgt = l.height / slotPt;
         const common = `height = ${num(hgt, 4)}, fill = ${rs(hex(l.fill))}, color = ${l.stroke && l.stroke !== "none" ? rs(hex(l.stroke)) : "NA"}, alpha = ${num(l.opacity, 3)}, horizontal = ${l.flipX ? "TRUE" : "FALSE"}, vertical = ${l.flipY ? "TRUE" : "FALSE"}, angle = ${num(-(l.rotate || 0), 4)}`;
         pkgs.add("rphylopic");
@@ -480,15 +481,37 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
     if (axis.mode === "time") w("", "# time axis", `p <- p + scale_x_continuous(breaks = c(${ticks.map((t) => num(t.x, 6)).join(", ")}), labels = c(${ticks.map((t) => num(t.t, 6)).join(", ")}), name = ${rs(lab)}) + theme_tree2()`);
     else w("", "# distance axis", `p <- p + scale_x_continuous(breaks = c(${ticks.map((t) => num(t.x, 6)).join(", ")}), name = ${rs(lab)}) + theme_tree2()`);
   }
-  if (geoL && timeMode && (!lay.direction || lay.direction === "right")) {
-    pkgs.add("deeptime");
-    const lv = { stage: "stages", age: "stages", epoch: "epochs", period: "periods", era: "eras", eon: "eons" };
-    const lvls = (geoL.levels || ["epoch", "period"]).map((x) => lv[x]).filter(Boolean);
-    w("", "# geological timescale (deeptime)",
-      `p <- p + coord_geo(xlim = range(ggplot_build(p)$layout$panel_params[[1]]$x.range), ylim = c(0, ${N + 1}), neg = TRUE, expand = FALSE, clip = "off",`,
-      `  dat = list(${lvls.map(rs).join(", ")}), pos = list(${lvls.map(() => "\"b\"").join(", ")}), abbrv = list(${lvls.map((_, i) => (i === 0 ? "TRUE" : "FALSE")).join(", ")}),`,
-      `  size = list(${lvls.map(() => `pt(${fs(fontSize * 0.85)})`).join(", ")}), height = list(${lvls.map(() => `unit(${num(geoL.height, 3)}, "pt")`).join(", ")}))`);
-  } else if (geoL) notes.push("The geological timescale is only written for right-facing trees with a time axis.");
+  if (geoL && !polar && !unrooted && (!lay.direction || lay.direction === "right") && (!axis || axis.mode === "time")) {
+    // drawn as rectangles under the tips (same ICS table and colours as phyloScope)
+    const depth = g.maxDepth - (g.rootEdgeUnits || 0);
+    const rootAge = axis?.rootAge || depth;
+    const toX = (age) => depth - age * depth / rootAge;
+    const h = geoL.height / slotPt;
+    const gfs = fontSize * 0.85;
+    const rows = [];
+    (geoL.levels || ["epoch", "period"]).forEach((lv, i) => {
+      const y1 = 0.4 - i * h, y0 = y1 - h;
+      (GEO[lv] || []).forEach(([nm, ab, start, end, col]) => {
+        if (end >= rootAge) return;
+        const a0 = Math.min(start, rootAge), x0 = toX(a0), x1 = toX(end);
+        const wPt = (x1 - x0) * kx;
+        const lab = geoL.labels === "none" ? "" : textWidth(nm, gfs, S.font.family) + 2 <= wPt ? nm : textWidth(ab, gfs, S.font.family) + 2 <= wPt ? ab : "";
+        rows.push([x0, x1, y0, y1, col, lab]);
+      });
+    });
+    if (rows.length) {
+      w("", "# geological timescale (ICS 2023), drawn under the tips",
+        "geo <- data.frame(",
+        `  xmin = c(${rows.map((r) => num(r[0], 6)).join(", ")}),`,
+        `  xmax = c(${rows.map((r) => num(r[1], 6)).join(", ")}),`,
+        `  ymin = c(${rows.map((r) => num(r[2], 5)).join(", ")}),`,
+        `  ymax = c(${rows.map((r) => num(r[3], 5)).join(", ")}),`,
+        `  fill = c(${rows.map((r) => rs(r[4])).join(", ")}),`,
+        `  label = c(${rows.map((r) => rs(r[5])).join(", ")}))`,
+        "p <- p + geom_rect(data = geo, aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax), fill = geo$fill, colour = \"#000000\", linewidth = lw(0.3), inherit.aes = FALSE) +",
+        `  geom_text(data = geo, aes(x = (xmin + xmax) / 2, y = (ymin + ymax) / 2, label = label), size = pt(${fs(gfs)}), family = ${rs(family)}, inherit.aes = FALSE)`);
+    }
+  } else if (geoL) notes.push("The geological timescale is only written for right-facing rectangular trees with a time axis.");
 
   const legendPos = S.legend?.show === false ? "none" : (S.legend?.position || "right");
   w("", "# ---- Theme ----",

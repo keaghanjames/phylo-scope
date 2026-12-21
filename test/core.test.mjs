@@ -309,7 +309,7 @@ test("R code export: a ggtree script for every example and every layer, which pa
     scripts.push([ex.id, r]);
   }
   const byId = Object.fromEntries(scripts);
-  assert.match(byId.timetree, /geom_fruit\(/); assert.match(byId.timetree, /coord_geo\(/); assert.match(byId.timetree, /geom_cladelab\(/);
+  assert.match(byId.timetree, /geom_fruit\(/); assert.match(byId.timetree, /geom_rect\(data = geo/); assert.doesNotMatch(byId.timetree, /revts\(/); assert.match(byId.timetree, /geom_cladelab\(/);
   assert.match(byId.fan, /layout = "fan"/); assert.match(byId.fan, /fastAnc\(/);
   assert.match(byId.asr, /fitMk\(/); assert.match(byId.asr, /nodepie\(/);
   assert.match(byId.beast, /read\.beast\(/); assert.match(byId.beast, /geom_range\(/);
