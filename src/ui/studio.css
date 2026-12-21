@@ -257,3 +257,17 @@ select.ps-input { padding: 0 4px; }
 .ps-app b, .ps-app strong, .ps-app h3, .ps-app h4, .ps-modal b, .ps-modal strong, .ps-welcome b { font-weight: 500; }
 .ps-app a, .ps-modal a, .ps-welcome a { color: var(--ps-accent); text-underline-offset: 2px; }
 .ps-classic { color: var(--ps-dim) !important; }
+
+/* guided tour */
+.ps-tour { position: fixed; inset: 0; z-index: 120; }
+.ps-tour-dim { position: fixed; inset: 0; background: rgba(20,22,25,.35); }
+.ps-tour-spot { position: fixed; border-radius: var(--ps-r-l); box-shadow: 0 0 0 9999px rgba(20,22,25,.35); outline: 2px solid var(--ps-accent); pointer-events: none; transition: left 300ms var(--ps-ease), top 300ms var(--ps-ease), width 300ms var(--ps-ease), height 300ms var(--ps-ease); }
+.ps-tour-card { position: fixed; width: 340px; box-sizing: border-box; background: #fff; border: 1px solid var(--ps-line); border-radius: var(--ps-r-xl); padding: 16px 20px 16px; box-shadow: 0 8px 24px rgba(0,0,0,.08); transition: left 300ms var(--ps-ease), top 300ms var(--ps-ease); }
+.ps-tour-head { display: flex; align-items: center; justify-content: space-between; margin: -4px -8px 4px 0; }
+.ps-tour-count { font-family: var(--ps-mono); font-size: 12px; color: var(--ps-dim); font-variant-numeric: tabular-nums; }
+.ps-tour-card h3 { margin: 0 0 8px; font-size: 16px; font-weight: 500; }
+.ps-tour-card p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--ps-text2); }
+.ps-tour-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.ps-tour-spacer { flex: 1; }
+.ps-tour-actions .ps-link { font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .ps-tour-spot, .ps-tour-card { transition: none; } }

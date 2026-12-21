@@ -210,6 +210,7 @@ export function WhatsNewModal({ onClose, build }) {
         <li>Ancestral states computed in the browser (Mk for categories, Brownian motion with 95% intervals for numbers) or loaded from R, shown as pies, coloured branches or values at nodes.</li>
         <li>PhyloPic silhouettes, placed anywhere, any colour, with credits written for you.</li>
         <li>R code export that redraws the figure with ggtree.</li>
+        <li>A one-minute tour, from the welcome page or the Tour link at the top.</li>
         <li>Everything from 1.0 is still here: ⌘/Ctrl+click groups with phylogenetic diversity, ⇧+click clades, search, notes, lineages through time and the Newick source.</li>
       </ul>
       <p className="ps-dim">The previous version is still at <a href="?classic">the classic viewer</a>.</p>

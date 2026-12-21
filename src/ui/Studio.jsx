@@ -20,7 +20,8 @@ import { silhouetteCredits } from "../core/silhouette.js";
 import LayerInspector from "./LayerInspector.jsx";
 import { Row, Num, Bool, Select, Color, Section, Text } from "./Fields.jsx";
 import "./studio.css";
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Copy, Minus, Plus, Redo2, Undo2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Compass, Copy, Minus, Plus, Redo2, Undo2, X } from "lucide-react";
+import { Tour } from "./Tour.jsx";
 
 const BASE = import.meta.env.BASE_URL;
 /* global __PHYLOSCOPE_BUILD__ */
@@ -69,6 +70,7 @@ export default function Studio() {
   const [selected, setSelected] = useState(null);
   const [hover, setHover] = useState(null);
   const [tab, setTab] = useState("layers");
+  const [tour, setTour] = useState(null);
   const [activeLayer, setActiveLayer] = useState(null);
   const [view, setView] = useState(null); // null = fit the page; else { z, ox, oy }: zoom and the figure point at the canvas's top-left corner
   const [msg, setMsg] = useState(null);
@@ -462,7 +464,12 @@ export default function Studio() {
     );
   }, [fig, z, selected, activeLayer, overlay]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!doc) return <Welcome onExample={loadExample} onOpen={() => pickFile(".nwk,.tre,.tree,.nex,.nexus,.nxs,.txt", loadTreeText)} onPaste={() => setShowPaste(true)} showPaste={showPaste} setShowPaste={setShowPaste} loadTreeText={loadTreeText} msg={msg} onProject={openProject} />;
+  async function startTour() {
+    localStorage.setItem("phyloscope2-seen-news", "1"); setModal(null); setMenu(null);
+    if (!doc) await loadExample(EXAMPLES[0]);
+    setTour(0);
+  }
+  if (!doc) return <Welcome onTour={startTour} onExample={loadExample} onOpen={() => pickFile(".nwk,.tre,.tree,.nex,.nexus,.nxs,.txt", loadTreeText)} onPaste={() => setShowPaste(true)} showPaste={showPaste} setShowPaste={setShowPaste} loadTreeText={loadTreeText} msg={msg} onProject={openProject} />;
 
   const spec = doc.spec;
   return (
@@ -500,7 +507,7 @@ export default function Studio() {
             <hr />
             <button onClick={() => { setMenu(null); if (confirm("Start over? Unsaved changes to this figure will be lost.")) { localStorage.removeItem(STORE_KEY); dispatch({ type: "reset", doc: null }); } }}>New figure</button>
           </Menu>
-          <Menu label="Export" primary open={menu === "exp"} onToggle={() => setMenu(menu === "exp" ? null : "exp")} disabled={!fig || fig.error}>
+          <Menu label="Export" tour="export" primary open={menu === "exp"} onToggle={() => setMenu(menu === "exp" ? null : "exp")} disabled={!fig || fig.error}>
             <button onClick={exportSVG}>SVG<small>Vector, editable in Illustrator and Inkscape</small></button>
             <button onClick={exportPDF}>PDF<small>Vector, with live text</small></button>
             <hr />
@@ -511,6 +518,7 @@ export default function Studio() {
           </Menu>
         </div>
         <span className="ps-links">
+          <button type="button" className="ps-link" onClick={startTour}>Tour</button>
           <button type="button" className="ps-link" onClick={() => setModal("news")}>What's new</button>
           <button type="button" className="ps-link" onClick={() => setModal("cite")}>Cite</button>
           <button type="button" className="ps-link" onClick={() => setModal("feedback")}>Feedback</button>
@@ -585,6 +593,7 @@ export default function Studio() {
       {modal === "ltt" && <LTTModal tree={fig && !fig.error && focusId != null ? findById(doc.tree, focusId) : doc.tree} onClose={() => setModal(null)} />}
       {modal === "source" && <SourceModal tree={doc.tree} notes={doc.spec.notes?.items} onClose={() => setModal(null)} onApply={(t) => { setModal(null); loadTreeText(t, doc.name); }} />}
       {modal === "cite" && <CiteModal onClose={() => setModal(null)} />}
+      {tour != null && <Tour step={tour} setStep={setTour} setTab={setTab} onClose={() => setTour(null)} onCite={() => { setTour(null); setModal("cite"); }} />}
       {modal === "feedback" && <FeedbackModal onClose={() => setModal(null)} />}
       {modal === "news" && <WhatsNewModal build={BUILD} onClose={() => { localStorage.setItem("phyloscope2-seen-news", "1"); setModal(null); }} />}
       {modal === "table" && doc.table && <DataTableModal table={doc.table} tree={doc.tree} onClose={() => setModal(null)}
@@ -605,9 +614,9 @@ export default function Studio() {
 }
 
 // ------------------------------------------------------------ pieces
-function Menu({ label, open, onToggle, children, primary, disabled }) {
+function Menu({ label, open, onToggle, children, primary, disabled, tour }) {
   return (
-    <span className="ps-menu">
+    <span className="ps-menu" data-tour={tour}>
       <button className={"ps-btn" + (primary ? " primary" : "")} disabled={disabled} onClick={(e) => { e.stopPropagation(); onToggle(); }}>{label}<ChevronDown className="ps-ico" /></button>
       {open && <div className="ps-menu-pop" onClick={(e) => e.stopPropagation()}>{children}</div>}
     </span>
@@ -627,16 +636,17 @@ function PasteDialog({ onClose, onLoad }) {
   );
 }
 
-function Welcome({ onExample, onOpen, onPaste, showPaste, setShowPaste, loadTreeText, msg, onProject }) {
+function Welcome({ onTour, onExample, onOpen, onPaste, showPaste, setShowPaste, loadTreeText, msg, onProject }) {
   return (
     <div className="ps-welcome">
       <div className="ps-welcome-card">
         <div className="ps-brand big"><img src={BASE + "favicon.svg"} alt="" /><span>phyloScope</span><em>2.0</em></div>
-        <p className="ps-lede">Publication-quality phylogeny figures in your browser. Exports editable SVG and PDF.</p>
+        <p className="ps-lede">Publication-quality phylogeny figures in your browser: a point-and-click route to the figures you would make with ggtree in R. Exports editable SVG and PDF, or the ggtree code itself.</p>
         <div className="ps-welcome-actions">
           <button className="ps-btn primary" onClick={onOpen}>Open a tree file</button>
           <button className="ps-btn" onClick={onPaste}>Paste Newick / NEXUS</button>
           <button className="ps-btn" onClick={onProject}>Open a project</button>
+          <button className="ps-btn ps-tour-btn" onClick={onTour}><Compass className="ps-ico" />Take a tour</button>
         </div>
         <h4>Or start from an example</h4>
         <div className="ps-examples">{EXAMPLES.map((ex) => <button key={ex.id} onClick={() => onExample(ex)}><img src={BASE + "examples/thumbs/" + ex.id + ".webp"} alt="" loading="lazy" /><span>{ex.name}</span></button>)}</div>
