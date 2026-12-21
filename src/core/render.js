@@ -962,6 +962,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
     const lo = Math.min(0, ...vals), hiRaw = Math.max(...vals);
     const dom = d3.scaleLinear().domain(l.type === "bars" ? [lo, hiRaw] : d3.extent(vals)).nice(3);
     const [dlo, dhi] = dom.domain();
+    if (rinfo.tracks[l.id]) Object.assign(rinfo.tracks[l.id], { dom: [dlo, dhi], ticks: dom.ticks(3) });
     const toU = (v) => u0 + ((v - dlo) / ((dhi - dlo) || 1)) * l.width;
     const sc = l.colorBy ? scaleFor(l.colorBy) : null;
     const marks = [];
