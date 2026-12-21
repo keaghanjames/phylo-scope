@@ -469,7 +469,14 @@ export default function Studio() {
     if (!doc) await loadExample(EXAMPLES[0]);
     setTour(0);
   }
-  if (!doc) return <Welcome onTour={startTour} onExample={loadExample} onOpen={() => pickFile(".nwk,.tre,.tree,.nex,.nexus,.nxs,.txt", loadTreeText)} onPaste={() => setShowPaste(true)} showPaste={showPaste} setShowPaste={setShowPaste} loadTreeText={loadTreeText} msg={msg} onProject={openProject} />;
+  const closeNews = () => { localStorage.setItem("phyloscope2-seen-news", "1"); setModal(null); };
+  const news = modal === "news" && <WhatsNewModal build={BUILD} onClose={closeNews} onTour={startTour} />;
+  if (!doc) return (
+    <>
+      <Welcome onTour={startTour} onExample={loadExample} onOpen={() => pickFile(".nwk,.tre,.tree,.nex,.nexus,.nxs,.txt", loadTreeText)} onPaste={() => setShowPaste(true)} showPaste={showPaste} setShowPaste={setShowPaste} loadTreeText={loadTreeText} msg={msg} onProject={openProject} />
+      {news}
+    </>
+  );
 
   const spec = doc.spec;
   return (
@@ -595,7 +602,7 @@ export default function Studio() {
       {modal === "cite" && <CiteModal layers={doc.spec.layers} onClose={() => setModal(null)} />}
       {tour != null && <Tour step={tour} setStep={setTour} setTab={setTab} onClose={() => setTour(null)} onCite={() => { setTour(null); setModal("cite"); }} />}
       {modal === "feedback" && <FeedbackModal onClose={() => setModal(null)} />}
-      {modal === "news" && <WhatsNewModal build={BUILD} onClose={() => { localStorage.setItem("phyloscope2-seen-news", "1"); setModal(null); }} />}
+      {news}
       {modal === "table" && doc.table && <DataTableModal table={doc.table} tree={doc.tree} onClose={() => setModal(null)}
         onChange={(t, co) => { asrCache.current.clear(); setDoc((d) => ({ ...d, table: { ...t, columns: t.columns.map((c) => (c.name === t.key ? c : { ...c, type: detectType(t.rows.map((r) => r[c.name])) })) } }), co); }} />}
       {showPaste && <PasteDialog onClose={() => setShowPaste(false)} onLoad={(t) => { setShowPaste(false); loadTreeText(t, "pasted tree"); }} />}

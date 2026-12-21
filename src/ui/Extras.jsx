@@ -246,20 +246,28 @@ export function CiteModal({ onClose, layers = [] }) {
   );
 }
 
-export function WhatsNewModal({ onClose, build }) {
+export function WhatsNewModal({ onClose, onTour, build }) {
   return (
-    <Modal title="What's new in phyloScope 2.0" onClose={onClose}>
+    <Modal title="phyloScope 2.0" onClose={onClose} wide>
+      <p className="ps-news-lede">phyloScope is now a studio for publication-quality tree figures. Build a figure from layers, set it to the size the journal prints, and export editable SVG or PDF, or the ggtree code that redraws it in R.</p>
+      <h4 className="ps-news-head">New in 2.0</h4>
       <ul className="ps-news">
-        <li>Figures at journal size, exported as editable SVG and PDF with live text.</li>
-        <li>Layers: labels, support symbols, clade highlights and labels, heatmaps, bars, dot plots, pies, age bars, time and geological scales.</li>
-        <li>Ancestral states computed in the browser (Mk for categories, Brownian motion with 95% intervals for numbers) or loaded from R, shown as pies, coloured branches or values at nodes.</li>
-        <li>PhyloPic silhouettes, placed anywhere, any colour, with credits written for you.</li>
-        <li>R code export that redraws the figure with ggtree.</li>
-        <li>A one-minute tour, from the welcome page or the Tour link at the top.</li>
-        <li>Everything from 1.0 is still here: ⌘/Ctrl+click groups with phylogenetic diversity, ⇧+click clades, search, notes, lineages through time and the Newick source.</li>
+        <li><b>Layers:</b> tip and node labels, support symbols, clade highlights and labels, heatmaps, bars, dot plots, time axes, geological scales and text boxes.</li>
+        <li><b>Layouts:</b> rectangular, rounded, slanted, curved, elliptic, circular, fan and unrooted, with clades collapsed to triangles sized by their species.</li>
+        <li><b>Your data:</b> load a CSV, edit it in the app, rename columns and categories, and make colour schemes from hex codes.</li>
+        <li><b>Ancestral states:</b> an Mk model for categories and Brownian motion with 95% intervals for numbers, or your own reconstructions from R.</li>
+        <li><b>Silhouettes:</b> PhyloPic images placed anywhere, in any colour, with the credits written for you.</li>
+        <li><b>Back to R:</b> export ggtree code that redraws the figure.</li>
+        <li><b>Big trees:</b> zoom deep into trees of thousands of tips, like the 4,065 mammals in the examples, and drag to move around.</li>
       </ul>
-      <p className="ps-dim">The previous version is still at <a href="?classic">the classic viewer</a>.</p>
-      {build && <p className="ps-build">Build {build}</p>}
+      <h4 className="ps-news-head">Still here from 1.0</h4>
+      <p className="ps-news-lede">⌘/Ctrl+click groups with phylogenetic diversity, ⇧+click clades, tip search, notes on nodes, lineages through time and the Newick source. The 1.0 viewer itself is at <a href="?classic">the classic viewer</a>.</p>
+      <p className="ps-dim">phyloScope builds on ggtree, ape and phytools in R. How to cite lists their references.</p>
+      <div className="ps-modal-actions">
+        {build && <span className="ps-build ps-news-build">Build {build}</span>}
+        <button type="button" className="ps-btn" onClick={onClose}>Close</button>
+        {onTour && <button type="button" className="ps-btn primary" onClick={onTour}>Take the tour</button>}
+      </div>
     </Modal>
   );
 }

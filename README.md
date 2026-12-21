@@ -5,7 +5,7 @@
 layers, and export vector files that stay editable in Illustrator, Inkscape or Affinity. Nothing is
 uploaded: trees and data stay in your browser.
 
-**Live app (1.x):** https://keaghanjames.github.io/phylo-scope/ — the 1.x viewer is still available in 2.0 at `?classic`.
+**Live app:** https://keaghanjames.github.io/phylo-scope/ — the 1.x viewer is still available at `?classic`.
 
 ## What 2.0 does
 

@@ -284,3 +284,10 @@ select.ps-input { padding: 0 4px; }
 .ps-ref-row .ps-mini { margin-top: 8px; }
 .ps-cite .ps-dim { margin: 8px 0 0; }
 .ps-modal.wide { max-height: 90vh; overflow: auto; }
+
+/* what's new */
+.ps-news-lede { margin: 0 0 4px; font-size: 13px; line-height: 1.55; color: var(--ps-text2); }
+.ps-news-head { margin: 16px 0 8px; font-size: 14px; }
+.ps-news { margin: 0; }
+.ps-news b { color: var(--ps-ink); }
+.ps-news-build { margin-right: auto; align-self: center; }
