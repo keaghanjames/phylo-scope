@@ -86,7 +86,7 @@
 .ps-unmatched { font-size: 12px; color: var(--ps-dim); margin-bottom: 6px; }
 .ps-ramp { height: 10px; border-radius: 3px; margin: 2px 0 4px; }
 .ps-level { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
-.ps-level-name { flex: 1; }
+.ps-level-name { flex: 1; min-width: 0; max-width: none; }
 
 .ps-canvas { position: relative; overflow: auto; background: #e9e7e1; background-image: radial-gradient(#d8d5cc 1px, transparent 1px); background-size: 18px 18px; }
 .ps-page-wrap { min-width: 100%; min-height: 100%; display: flex; align-items: flex-start; justify-content: center; padding: 30px 30px 70px; box-sizing: border-box; width: max-content; }

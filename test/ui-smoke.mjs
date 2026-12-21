@@ -101,6 +101,17 @@ await act(async () => {
 await act(async () => { nameInput.dispatchEvent(new w.FocusEvent("focusout", { bubbles: true })); });
 assert.ok($(".ps-svg").innerHTML.includes(">Habitat type<"), "renamed column shows in the figure");
 console.log("ok rename column");
+// relabel a category
+const lvl = $$(".ps-level input.ps-level-name").find((i) => i.value === "Forest");
+assert.ok(lvl, "category label field");
+await act(async () => {
+  const setter = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set;
+  setter.call(lvl, "Closed forest");
+  lvl.dispatchEvent(new w.Event("input", { bubbles: true }));
+});
+await act(async () => { lvl.dispatchEvent(new w.FocusEvent("focusout", { bubbles: true })); });
+assert.ok($(".ps-svg").innerHTML.includes(">Closed forest<"), "relabelled category shows in the legend");
+console.log("ok relabel category");
 
 // export SVG
 await click(btn("Export ▾"));

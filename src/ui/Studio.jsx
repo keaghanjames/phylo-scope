@@ -571,6 +571,17 @@ function ColumnName({ name, rename }) {
   );
 }
 
+// Display label for one category: the data value stays as it is; clear the box to go back to it
+function LevelLabel({ value, label, onCommit }) {
+  const [draft, setDraft] = useState(label || value);
+  return (
+    <input className="ps-input ps-level-name" value={draft} title={label ? `Data value: ${value}` : "Type a new label for figures and legends"}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => { if (draft !== (label || value)) onCommit(draft); }}
+      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") setDraft(label || value); }} />
+  );
+}
+
 function ColumnCard({ col, table, sc, setScale, setType, rename }) {
   const vals = table.rows.map((r) => r[col.name]);
   const scale = makeColorScale(vals, col.type, sc);
@@ -593,7 +604,9 @@ function ColumnCard({ col, table, sc, setScale, setType, rename }) {
           {scale.levels.map((lv, i) => (
             <div className="ps-level" key={lv}>
               <Color value={scale.map[lv]} onChange={(v) => setScale({ colors: { ...(sc.colors || {}), [lv]: v } })} />
-              <span className="ps-level-name">{lv}</span>
+              <LevelLabel key={lv + "|" + (sc.labels?.[lv] ?? "")} value={lv} label={sc.labels?.[lv] ?? ""}
+                onCommit={(txt) => { const L = { ...(sc.labels || {}) }; if (txt.trim() && txt.trim() !== lv) L[lv] = txt.trim(); else delete L[lv]; setScale({ labels: L }); }} />
+              {sc.labels?.[lv] && <span className="ps-dim" title="Value in your data">{lv}</span>}
               <span className="ps-layer-btns">
                 <button disabled={i === 0} onClick={() => { const L = [...scale.levels]; [L[i - 1], L[i]] = [L[i], L[i - 1]]; setScale({ levels: L }); }}>↑</button>
                 <button disabled={i === scale.levels.length - 1} onClick={() => { const L = [...scale.levels]; [L[i + 1], L[i]] = [L[i], L[i + 1]]; setScale({ levels: L }); }}>↓</button>

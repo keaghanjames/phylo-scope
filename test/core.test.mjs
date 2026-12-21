@@ -212,3 +212,24 @@ test("renaming a data column updates the table, layers, branch colouring and sca
   const svg = sceneToSVG(renderFigure(doc));
   assert.ok(svg.includes(">Body mass (g)<") && svg.includes(">Habitat<"), "legends use the new names");
 });
+
+test("category labels change the legend and label text but not the data", () => {
+  const tree = assignIds(ladderize(assignIds(parseTreeText(readFileSync("public/examples/simulated_48taxa.tre", "utf8"))[0].tree)));
+  const table = parseDelimited(readFileSync("public/examples/simulated_48taxa_traits.csv", "utf8"));
+  const spec = presetSpec("asr", tree);
+  spec.scales.habitat = { labels: { Forest: "Closed forest", Desert: "Arid" } };
+  spec.layers.push(makeLayer("heatmap", { columns: ["habitat"] }));
+  const before = JSON.stringify(table);
+  const fig = renderFigure({ tree, table, spec });
+  const svg = sceneToSVG(fig);
+  assert.ok(svg.includes(">Closed forest<") && svg.includes(">Arid<") && svg.includes(">Grassland<"), "legend shows the new labels");
+  assert.ok(!/>Forest</.test(svg) && !/>Desert</.test(svg), "old labels gone from the figure");
+  assert.equal(JSON.stringify(table), before, "data unchanged");
+  // same label + same colour share one legend entry
+  spec.scales.habitat = { labels: { Forest: "Wooded", Grassland: "Wooded" }, colors: { Forest: "#009E73", Grassland: "#009E73" } };
+  const svg2 = sceneToSVG(renderFigure({ tree, table, spec }));
+  assert.equal((svg2.match(/>Wooded</g) || []).length, 1, "merged legend entry");
+  // label text from a column uses the display labels
+  const s3 = defaultSpec(); s3.layers = [makeLayer("tipLabels", { labelColumn: "habitat" })]; s3.scales.habitat = { labels: { Desert: "Arid" } };
+  assert.ok(sceneToSVG(renderFigure({ tree, table, spec: s3 })).includes(">Arid<"));
+});

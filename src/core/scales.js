@@ -54,7 +54,10 @@ export function makeColorScale(values, type, cfg = {}) {
   const pal = QUALITATIVE[cfg.palette || "Okabe-Ito"] || QUALITATIVE["Okabe-Ito"];
   const map = {};
   levels.forEach((l, i) => { map[l] = cfg.colors?.[l] || pal[i % pal.length]; });
-  return { type: "discrete", fn: (v) => (v == null ? na : map[String(v)] || na), levels, map, palette: cfg.palette || "Okabe-Ito", na };
+  // display labels for categories (the data keep their original values)
+  const labels = cfg.labels || {};
+  const labelOf = (v) => (v == null ? "NA" : (labels[String(v)] ?? "").trim() || String(v));
+  return { type: "discrete", fn: (v) => (v == null ? na : map[String(v)] || na), levels, map, labelOf, palette: cfg.palette || "Okabe-Ito", na };
 }
 
 export function naturalCompare(a, b) {

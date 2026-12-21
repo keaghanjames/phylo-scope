@@ -140,7 +140,11 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
   geo.tips.forEach((t) => {
     let s;
     if (t.collapsed) s = S.collapsed[t.node.id]?.label || t.node.name || `${descendantTips(t.node).length} tips`;
-    else if (tipLayer?.labelColumn && join.map.get(t.node.name)?.[tipLayer.labelColumn] != null) s = String(join.map.get(t.node.name)[tipLayer.labelColumn]);
+    else if (tipLayer?.labelColumn && join.map.get(t.node.name)?.[tipLayer.labelColumn] != null) {
+      const v = join.map.get(t.node.name)[tipLayer.labelColumn];
+      const lab = columnInfo(table, tipLayer.labelColumn)?.type === "discrete" ? S.scales[tipLayer.labelColumn]?.labels?.[String(v)] : null;
+      s = (lab && lab.trim()) || String(v);
+    }
     else s = t.node.name || "";
     if (tipLayer?.underscores) s = s.replace(/_/g, " ");
     tipText.set(t.node.id, s);
@@ -1114,8 +1118,10 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
         return el("g", { id: mkId("legend-" + title) }, kids);
       } };
     }
-    const levels = sc.levels;
-    const w = Math.max(textWidth(title, fs, font, false, true), sw + 4 + Math.max(0, ...levels.map((s) => textWidth(s, fs, font))));
+    // one legend entry per display label and colour (two categories given the same label and colour share an entry)
+    const seen = new Set();
+    const levels = sc.levels.filter((lv) => { const k = sc.labelOf(lv) + "|" + sc.map[lv]; if (seen.has(k)) return false; seen.add(k); return true; });
+    const w = Math.max(textWidth(title, fs, font, false, true), sw + 4 + Math.max(0, ...levels.map((s) => textWidth(sc.labelOf(s), fs, font))));
     const h = fs * 1.4 + levels.length * lineH;
     return { w, h, draw: (x, y) => el("g", { id: mkId("legend-" + title) }, [
       el("text", { x: r2(x), y: r2(y + fs), ...tf(fs, { bold: true }) }, null, title),
@@ -1124,7 +1130,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
         const sw2 = desc.shape === "line"
           ? el("path", { d: `M${r2(x)},${r2(yy + sw / 2)}h${r2(sw)}`, stroke: sc.map[lv], "stroke-width": Math.max(1.5, br.width * 2), fill: "none" })
           : shapeEl(desc.shape === "circle" ? "circle" : "square", x + sw / 2, yy + sw / 2, sw, { fill: sc.map[lv], stroke: "none" });
-        return el("g", { id: mkId("legend-item-" + lv) }, [sw2, el("text", { x: r2(x + sw + 4), y: r2(yy + sw / 2 + fs * 0.35), ...tf(fs) }, null, lv)]);
+        return el("g", { id: mkId("legend-item-" + sc.labelOf(lv)) }, [sw2, el("text", { x: r2(x + sw + 4), y: r2(yy + sw / 2 + fs * 0.35), ...tf(fs) }, null, sc.labelOf(lv))]);
       })]) };
   }
 
