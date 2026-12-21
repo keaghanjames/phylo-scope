@@ -382,7 +382,7 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
               "# (each track gets its own copy of the column: ggtreeExtra won't reuse names already joined to the tree)",
               `${k} <- data.frame(label = dat$label, ${k}_col = ${rs(c)}, ${k}_val = ${sv(c)})`,
               `p <- p + geom_fruit(data = ${k}, geom = geom_tile, mapping = aes(y = label, x = ${k}_col, fill = ${k}_val),`,
-              `  pwidth = ${rel(l.cellWidth)}, offset = ${rel(off)}${l.border !== "none" ? `, colour = ${rs(hex(l.border))}` : ""}${l.colnames ? `,\n  axis.params = list(axis = "x", text.angle = ${num(l.colnameAngle, 3)}, text.size = pt(${fs(fontSize)}), hjust = 1, vjust = 0.5)` : ""})`,
+              `  width = ${num(l.cellWidth, 3)} * u, pwidth = ${rel(l.cellWidth)}, offset = ${rel(off)}${l.border !== "none" ? `, colour = ${rs(hex(l.border))}` : ""}${l.colnames ? `,\n  axis.params = list(axis = "x", text.angle = ${num(l.colnameAngle, 3)}, text.size = pt(${fs(fontSize)}), hjust = 1, vjust = 0.5)` : ""})`,
               `p <- p + ${scaleLine("fill", c)}`);
           });
         } else {
