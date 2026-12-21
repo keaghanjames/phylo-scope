@@ -20,6 +20,29 @@ export const QUALITATIVE = {
 
 export const hex = (c) => { const x = d3.color(c); return x ? x.formatHex() : "#000000"; };
 
+// Pull hex colours out of any text: "#E69F00, 56B4E9", one per line, or a coolors.co link ("…/264653-2a9d8f")
+export function parseHexList(text) {
+  const out = [];
+  String(text || "").replace(/#?\b([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g, (m, h) => {
+    const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+    out.push("#" + full.toUpperCase()); return m;
+  });
+  return out;
+}
+
+// A column's scale settings with the figure's own colour schemes filled in:
+// "custom:Name" palettes, and the scheme chosen for all categories when a column has none.
+export function scaleCfg(S, key) {
+  const c = { ...(S?.scales?.[key] || {}) };
+  const find = (n) => (S?.palettes || []).find((p) => p.name === n && p.colors?.length);
+  if (typeof c.palette === "string" && c.palette.startsWith("custom:")) {
+    const p = find(c.palette.slice(7)); if (p) c.paletteColors = p.colors;
+  } else if (!c.palette && S?.defaultPalette) {
+    const p = find(S.defaultPalette); if (p) c.defaultColors = p.colors;
+  }
+  return c;
+}
+
 // Build a colour scale for a data column.
 // cfg: { palette, reverse, min, max, levels (ordered categories), colors: {level: hex}, na }
 export function makeColorScale(values, type, cfg = {}) {
@@ -32,7 +55,7 @@ export function makeColorScale(values, type, cfg = {}) {
     if (min === max) { max = log ? min * 10 : min + 1; }
     const tr = log ? (v) => Math.log10(v) : (v) => v;
     const a = tr(min), b = tr(max);
-    const interp = SEQUENTIAL[cfg.palette || "viridis"] || SEQUENTIAL.viridis;
+    const interp = cfg.paletteColors?.length >= 2 ? d3.interpolateRgbBasis(cfg.paletteColors) : SEQUENTIAL[cfg.palette || "viridis"] || SEQUENTIAL.viridis;
     const pos = (v) => Math.max(0, Math.min(1, (tr(Number(v)) - a) / (b - a)));
     const f = (v) => {
       if (v == null || isNaN(v) || (log && Number(v) <= 0)) return na;
@@ -51,7 +74,7 @@ export function makeColorScale(values, type, cfg = {}) {
   const present = [];
   values.forEach((v) => { if (v != null && !present.includes(String(v))) present.push(String(v)); });
   const levels = cfg.levels && cfg.levels.length ? cfg.levels.filter((l) => present.includes(l)).concat(present.filter((p) => !cfg.levels.includes(p))) : present.sort(naturalCompare);
-  const pal = QUALITATIVE[cfg.palette || "Okabe-Ito"] || QUALITATIVE["Okabe-Ito"];
+  const pal = cfg.paletteColors?.length ? cfg.paletteColors : cfg.defaultColors?.length ? cfg.defaultColors : QUALITATIVE[cfg.palette || "Okabe-Ito"] || QUALITATIVE["Okabe-Ito"];
   const map = {};
   levels.forEach((l, i) => { map[l] = cfg.colors?.[l] || pal[i % pal.length]; });
   // display labels for categories (the data keep their original values)

@@ -5,7 +5,7 @@
 import * as d3 from "d3";
 import { walk, isTip, descendantTips, supportOf, clone } from "./tree.js";
 import { joinTipData } from "./render.js";
-import { makeColorScale, hex } from "./scales.js";
+import { makeColorScale, hex, scaleCfg } from "./scales.js";
 import { GEO } from "./geo.js";
 import { textWidth } from "./metrics.js";
 
@@ -27,6 +27,7 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
   const g = fig.geom || {};
   const layers = S.layers.filter((l) => l.visible);
   const pkgs = new Set(["ggtree", "treeio", "ggplot2", "ape"]);
+  let tagged = false; // a text box drawn as the plot's tag
   const notes = [];
   const out = [];
   const w = (...lines) => out.push(...lines);
@@ -72,7 +73,7 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
   const scales = new Map();
   cols.forEach((c) => {
     const info = colInfo(c);
-    const sc = makeColorScale([...join.map.values()].map((r) => r[c]), info.type, S.scales[c] || {});
+    const sc = makeColorScale([...join.map.values()].map((r) => r[c]), info.type, scaleCfg(S, c));
     scales.set(c, sc);
   });
   const sv = (c) => "dat$" + bt(c);
@@ -531,7 +532,17 @@ export function figureToR({ tree, table, spec, fig, name = "figure", build = "" 
         const tl = pageToData(bx, by), br2 = pageToData(bx + bw, by + bh);
         const ax = l.align === "center" ? bx + bw / 2 : l.align === "right" ? bx + bw - pad : bx + pad;
         const at = pageToData(ax, by + pad);
-        if (!at) { notes.push("A text box isn't placed by the script for this layout."); break; }
+        const face0 = l.italic && l.bold ? "bold.italic" : l.italic ? "italic" : l.bold ? "bold" : "plain";
+        const fam0 = l.font ? ({ Helvetica: "sans", Times: "serif", Courier: "mono" }[l.font] || family) : family;
+        if (g.kind !== "cart" || !at) {
+          // circular and unrooted trees: one text box can be the plot's tag, placed on the page itself
+          if (tagged) { notes.push("Only the first text box is drawn by the script for this layout."); break; }
+          tagged = true;
+          w("", "# text box (as the plot's tag, placed on the page)",
+            `p <- p + labs(tag = ${rs((meta.lines || [String(l.text)]).join("\n"))}) + theme(plot.tag.position = c(${num(ax / fig.width, 4)}, ${num(1 - (by + pad) / fig.height, 4)}), plot.tag = element_text(hjust = ${l.align === "center" ? 0.5 : l.align === "right" ? 1 : 0}, vjust = 1, lineheight = ${num((l.lineHeight || 1.25) * 0.85, 3)}, colour = ${rs(hex(l.color))}, size = ${fs(size)}, face = ${rs(face0)}, family = ${rs(fam0)}))`);
+          if ((l.fill && l.fill !== "none") || (l.stroke && l.stroke !== "none")) notes.push("A text box's outline and fill aren't drawn by the script for this layout; its text is.");
+          break;
+        }
         const face = l.italic && l.bold ? "bold.italic" : l.italic ? "italic" : l.bold ? "bold" : "plain";
         const fam = l.font ? ({ Helvetica: "sans", Times: "serif", Courier: "mono" }[l.font] || family) : family;
         w("", `# text box`);

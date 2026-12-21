@@ -13,7 +13,7 @@ import { connectingEdges, nodeHeight, cladePD, rootPath, hasLengths, selectionMR
 import { detectType } from "../core/io/table.js";
 import { defaultSpec, makeLayer, LAYER_TYPES, renameColumn } from "../core/spec.js";
 import { EXAMPLES, presetSpec } from "../core/presets.js";
-import { SEQUENTIAL, QUALITATIVE, makeColorScale } from "../core/scales.js";
+import { SEQUENTIAL, QUALITATIVE, makeColorScale, scaleCfg, parseHexList } from "../core/scales.js";
 import { LAYER_GROUPS } from "./schemas.js";
 import { silhouetteCredits } from "../core/silhouette.js";
 import LayerInspector from "./LayerInspector.jsx";
@@ -406,13 +406,14 @@ export default function Studio() {
     annotationKeys: doc?.tree ? annotationKeys(doc.tree) : [],
     tipNames: doc?.tree ? tipNames(doc.tree) : [],
     selected, describeNode,
+    collapsedOrder: fig && !fig.error && fig.geom ? fig.geom.tips.filter((t) => t.collapsed).map((t) => t.id) : [],
     nameForNode: (id) => {
       if (id == null || !doc?.tree) return "";
       const n = findById(doc.tree, id); if (!n) return "";
       if (isTip(n)) return n.name.replace(/_/g, " ");
       return commonGenus(descendantTips(n).map((t) => t.name)) || "";
     },
-  }), [doc, selected]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [doc, selected, fig]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ------------------------------------------------------------ render
   // hit targets (nodes, tip labels, silhouettes): memoised so panning only changes the viewBox
@@ -685,12 +686,77 @@ function FigurePanel({ spec, setSpec, ctx }) {
         {br.lowSupport.enabled && <Row label="Support from"><Select value={br.lowSupport.key} onChange={(v) => set("branches.lowSupport.key", v)} options={[["auto", "Automatic"], ["label", "Internal node labels"], ...ctx.annotationKeys.map((k) => [k, k])]} /></Row>}
         {br.colorMode === "asr" && <p className="ps-note">Ancestral states are estimated in the browser: maximum likelihood under Brownian motion for numeric traits, and marginal probabilities under an equal-rates Mk model for categories.</p>}
       </Section>
+      <PaletteSection spec={spec} setSpec={setSpec} ctx={ctx} />
       <Section title="Legend">
         <Row label="Show legends"><Bool value={spec.legend.show} onChange={(v) => set("legend.show", v)} /></Row>
         <Row label="Position"><Select value={spec.legend.position} onChange={(v) => set("legend.position", v)} options={[["right", "Right"], ["bottom", "Bottom"]]} /></Row>
         <Row label="Font size (pt)"><Num value={spec.legend.fontSize} onChange={(v) => set("legend.fontSize", v)} placeholder="figure default" step={0.5} min={4} max={14} /></Row>
       </Section>
     </div>
+  );
+}
+
+// Your own colour schemes, from pasted hex codes, applied in one click to clades or used for categories
+function PaletteSection({ spec, setSpec, ctx }) {
+  const [draft, setDraft] = useState("");
+  const [name, setName] = useState("");
+  const [msg, setMsg] = useState("");
+  const parsed = parseHexList(draft);
+  const pals = spec.palettes || [];
+  const sw = (colors) => <span className="ps-swatches">{colors.map((c, i) => <i key={i} style={{ background: c }} title={c} />)}</span>;
+  const save = () => {
+    if (!parsed.length) return;
+    const nm = name.trim() || `Scheme ${pals.length + 1}`;
+    setSpec((s) => ({ ...s, palettes: [...(s.palettes || []).filter((p) => p.name !== nm), { name: nm, colors: parsed }] }));
+    setDraft(""); setName(""); setMsg(`Saved “${nm}”.`);
+  };
+  const apply = (p, what) => {
+    const col = (i) => p.colors[i % p.colors.length];
+    let n = 0;
+    setSpec((s) => {
+      if (what === "triangles") {
+        const ids = [...ctx.collapsedOrder, ...Object.keys(s.collapsed || {}).map(Number).filter((id) => !ctx.collapsedOrder.includes(id))];
+        const c = { ...s.collapsed }; ids.forEach((id, i) => { if (c[id]) { c[id] = { ...c[id], fill: col(i) }; n++; } });
+        return { ...s, collapsed: c };
+      }
+      if (what === "categories") return { ...s, defaultPalette: s.defaultPalette === p.name ? null : p.name };
+      const key = { highlights: "highlight", labels: "cladeLabel", silhouettes: "silhouette" }[what];
+      let i = 0;
+      return { ...s, layers: s.layers.map((l) => {
+        if (l.type !== key) return l;
+        const c = col(i++); n++;
+        return key === "highlight" ? { ...l, fill: c } : key === "cladeLabel" ? { ...l, color: c } : { ...l, fill: c };
+      }) };
+    });
+    setMsg(what === "categories" ? "" : `Coloured ${what} with “${p.name}”.`);
+    void n;
+  };
+  return (
+    <Section title="Colour schemes" open={pals.length > 0}>
+      <p className="ps-note">Paste hex codes in any form: “#E69F00, #56B4E9”, one per line, or a coolors.co link. Colours are used in order and repeat when there are more items than colours.</p>
+      <textarea className="ps-input ps-textarea" rows={3} placeholder="#264653 #2A9D8F #E9C46A #F4A261 #E76F51" value={draft} onChange={(e) => setDraft(e.target.value)} />
+      {parsed.length > 0 && <div className="ps-pal-preview">{sw(parsed)}<span className="ps-dim">{parsed.length} colours</span></div>}
+      <div className="ps-actions row">
+        <input className="ps-input" placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: 1 }} />
+        <button className="ps-btn primary" disabled={!parsed.length} onClick={save}>Save scheme</button>
+      </div>
+      {msg && <p className="ps-dim">{msg}</p>}
+      {pals.map((p) => (
+        <div className="ps-pal" key={p.name}>
+          <div className="ps-pal-head"><strong>{p.name}</strong>{sw(p.colors)}
+            <button className="ps-x" title="Delete this scheme" onClick={() => setSpec((s) => ({ ...s, palettes: (s.palettes || []).filter((q) => q.name !== p.name), defaultPalette: s.defaultPalette === p.name ? null : s.defaultPalette }))}>×</button>
+          </div>
+          <div className="ps-pal-btns">
+            <span className="ps-dim">Colour:</span>
+            <button className="ps-mini" disabled={!Object.keys(spec.collapsed || {}).length} onClick={() => apply(p, "triangles")}>Triangles</button>
+            <button className="ps-mini" disabled={!spec.layers.some((l) => l.type === "highlight")} onClick={() => apply(p, "highlights")}>Highlights</button>
+            <button className="ps-mini" disabled={!spec.layers.some((l) => l.type === "cladeLabel")} onClick={() => apply(p, "labels")}>Clade labels</button>
+            <button className="ps-mini" disabled={!spec.layers.some((l) => l.type === "silhouette")} onClick={() => apply(p, "silhouettes")}>Silhouettes</button>
+          </div>
+          <label className="ps-check"><input type="checkbox" checked={spec.defaultPalette === p.name} onChange={() => apply(p, "categories")} /> Use for every categorical trait that has no palette of its own</label>
+        </div>
+      ))}
+    </Section>
   );
 }
 
@@ -826,7 +892,7 @@ function DataPanel({ doc, setDoc, fig, onLoad, clearAsr, onEdit }) {
       {stats && <p className={stats.matched < stats.total ? "ps-warn" : "ps-ok"}>{stats.matched} of {stats.total} tips matched a row.{stats.unmatched.length ? ` ${stats.unmatched.length} rows match no tip.` : ""}</p>}
       {stats?.unmatched?.length > 0 && <details className="ps-unmatched"><summary>Rows with no matching tip</summary>{stats.unmatched.slice(0, 50).join(", ")}{stats.unmatched.length > 50 ? " …" : ""}</details>}
       {t.columns.filter((c) => c.type !== "key").map((c, i) => (
-        <ColumnCard key={i} col={c} table={t} sc={doc.spec.scales[c.name] || {}} setScale={(p) => setScale(c.name, p)} setType={(ty) => setType(c.name, ty)} rename={(to) => rename(c.name, to)} />
+        <ColumnCard key={i} col={c} table={t} sc={doc.spec.scales[c.name] || {}} spec={doc.spec} setScale={(p) => setScale(c.name, p)} setType={(ty) => setType(c.name, ty)} rename={(to) => rename(c.name, to)} />
       ))}
     </div>
   );
@@ -862,9 +928,11 @@ function LevelLabel({ value, label, onCommit }) {
   );
 }
 
-function ColumnCard({ col, table, sc, setScale, setType, rename }) {
+function ColumnCard({ col, table, sc, spec, setScale, setType, rename }) {
   const vals = table.rows.map((r) => r[col.name]);
-  const scale = makeColorScale(vals, col.type, sc);
+  const scale = makeColorScale(vals, col.type, scaleCfg(spec, col.name));
+  const custom = (spec.palettes || []).map((p) => ["custom:" + p.name, p.name + " (yours)"]);
+  const ramp = (x) => (scale.type === "continuous" ? scale.fn(scale.min + (scale.max - scale.min) * (sc.reverse ? 1 - x : x)) : "#000");
   // slider range for the colour-scale limits: the data range with some room either side
   const nums = vals.filter((v) => v != null && !isNaN(v)).map(Number);
   const dmin = nums.length ? Math.min(...nums) : 0, dmax = nums.length ? Math.max(...nums) : 1;
@@ -876,8 +944,8 @@ function ColumnCard({ col, table, sc, setScale, setType, rename }) {
       <Row label="Type"><Select value={col.type} onChange={setType} options={[["continuous", "Numeric (continuous)"], ["discrete", "Categories (discrete)"]]} /></Row>
       {col.type === "continuous" ? (
         <>
-          <Row label="Palette"><Select value={sc.palette || "viridis"} onChange={(v) => setScale({ palette: v })} options={Object.keys(SEQUENTIAL)} /></Row>
-          <div className="ps-ramp" style={{ background: `linear-gradient(to right, ${[0, 0.25, 0.5, 0.75, 1].map((x) => SEQUENTIAL[sc.palette || "viridis"](sc.reverse ? 1 - x : x)).join(",")})` }} />
+          <Row label="Palette"><Select value={sc.palette || "viridis"} onChange={(v) => setScale({ palette: v })} options={[...Object.keys(SEQUENTIAL), ...custom]} /></Row>
+          <div className="ps-ramp" style={{ background: `linear-gradient(to right, ${[0, 0.25, 0.5, 0.75, 1].map((x) => (scale.log ? SEQUENTIAL.viridis(x) : ramp(x))).join(",")})` }} />
           <Row label="Reverse"><Bool value={sc.reverse} onChange={(v) => setScale({ reverse: v })} /></Row>
           <Row label="Log scale" hint="Colours and ancestral states use log10 values"><Bool value={sc.log} onChange={(v) => setScale({ log: v })} /></Row>
           <Row label="Min"><Num value={sc.min} onChange={(v) => setScale({ min: v })} placeholder={String(+Number(dmin).toPrecision(4))} {...dataRange} /></Row>
@@ -885,7 +953,7 @@ function ColumnCard({ col, table, sc, setScale, setType, rename }) {
         </>
       ) : (
         <>
-          <Row label="Palette"><Select value={sc.palette || "Okabe-Ito"} onChange={(v) => setScale({ palette: v, colors: {} })} options={Object.keys(QUALITATIVE)} /></Row>
+          <Row label="Palette"><Select value={sc.palette || (spec.defaultPalette ? "custom:" + spec.defaultPalette : "Okabe-Ito")} onChange={(v) => setScale({ palette: v, colors: {} })} options={[...Object.keys(QUALITATIVE), ...custom]} /></Row>
           {scale.levels.map((lv, i) => (
             <div className="ps-level" key={lv}>
               <Color value={scale.map[lv]} onChange={(v) => setScale({ colors: { ...(sc.colors || {}), [lv]: v } })} />

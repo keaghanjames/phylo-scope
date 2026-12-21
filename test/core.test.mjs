@@ -388,3 +388,15 @@ test("text boxes: wrapped text with an outline, in SVG, PDF and R", async () => 
   const r = figureToR({ tree, table: null, spec, fig, name: "t" });
   assert.match(r, /# text box/); assert.match(r, /annotate\("rect"/); assert.match(r, /Source: a long credit/);
 });
+
+test("colour schemes from hex codes feed categorical and numeric scales", async () => {
+  const { parseHexList, scaleCfg, makeColorScale } = await import("../src/core/scales.js");
+  assert.deepEqual(parseHexList("#e69f00, 56B4E9\n#abc https://coolors.co/264653-2a9d8f"), ["#E69F00", "#56B4E9", "#AABBCC", "#264653", "#2A9D8F"]);
+  const S = { scales: { habitat: { palette: "custom:Mine" } }, palettes: [{ name: "Mine", colors: ["#111111", "#222222"] }], defaultPalette: "Mine" };
+  const d = makeColorScale(["a", "b", "c"], "discrete", scaleCfg(S, "habitat"));
+  assert.deepEqual(Object.values(d.map), ["#111111", "#222222", "#111111"]);
+  const other = makeColorScale(["x", "y"], "discrete", scaleCfg(S, "other")); // default scheme for columns without a palette
+  assert.equal(other.map.x, "#111111");
+  const c = makeColorScale([0, 1], "continuous", { ...scaleCfg({ ...S, scales: { m: { palette: "custom:Mine" } } }, "m") });
+  assert.equal(c.fn(0), "#111111"); assert.equal(c.fn(1), "#222222");
+});

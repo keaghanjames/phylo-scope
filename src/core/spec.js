@@ -45,6 +45,8 @@ export function defaultSpec() {
     collapsed: {}, // nodeId -> { label }
     scaled: {}, // nodeId -> factor
     scales: {}, // column -> { palette, reverse, min, max, levels, colors }
+    palettes: [], // your own colour schemes: [{ name, colors: [hex…] }]
+    defaultPalette: null, // the scheme used for categories that have no palette of their own
     legend: { show: true, position: "right", fontSize: null },
     notes: { show: true, items: {} }, // nodeId -> { text, color }
     layers: [makeLayer("tipLabels")],

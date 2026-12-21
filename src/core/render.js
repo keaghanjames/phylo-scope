@@ -2,7 +2,7 @@
 // The scene is serialised to SVG by svg.js (preview + export) and to PDF via svg2pdf.
 import { computeLayout, unrootedLayout } from "./layout.js";
 import { isTip, walk, supportOf, descendantTips, mrcaByNames, findById } from "./tree.js";
-import { makeColorScale, fmt, hex } from "./scales.js";
+import { makeColorScale, fmt, hex, scaleCfg } from "./scales.js";
 import { textWidth, FONTS } from "./metrics.js";
 import { discreteASR, continuousASR } from "./asr.js";
 import { GEO } from "./geo.js";
@@ -81,7 +81,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
     if (!info) return null;
     const vals = [...join.map.values()].map((r) => r[column]);
     const typ = forceType || info.type;
-    const sc = makeColorScale(vals, typ, S.scales[column] || {});
+    const sc = makeColorScale(vals, typ, scaleCfg(S, column));
     sc.title = column;
     scaleCache.set(key, sc);
     return sc;
@@ -227,7 +227,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
       const vals = []; walk(tree, (n) => vals.push(n.annotations?.[S.branches.colorAnnotation]));
       const nums = vals.filter((v) => v != null);
       const typ = nums.length && nums.every((v) => typeof v === "number") ? "continuous" : "discrete";
-      const sc = makeColorScale(vals.filter((v) => !Array.isArray(v)), typ, S.scales["@" + S.branches.colorAnnotation] || {});
+      const sc = makeColorScale(vals.filter((v) => !Array.isArray(v)), typ, scaleCfg(S, "@" + S.branches.colorAnnotation));
       sc.title = S.branches.colorAnnotation;
       scaleCache.set("@ann", sc);
       wantLegend("ann", { scale: sc, shape: "line" });
@@ -465,7 +465,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
         // scale on reconstructed range
         const isLog = !!S.scales[br.colorColumn]?.log;
         const back = (v) => (isLog ? Math.pow(10, v) : v);
-        const csc = makeColorScale([back(branchASR.min), back(branchASR.max), ...[...join.map.values()].map((r) => r[br.colorColumn])], "continuous", S.scales[br.colorColumn] || {});
+        const csc = makeColorScale([back(branchASR.min), back(branchASR.max), ...[...join.map.values()].map((r) => r[br.colorColumn])], "continuous", scaleCfg(S, br.colorColumn));
         csc.title = br.colorColumn;
         legendReq.set("col:" + br.colorColumn, { scale: csc, shape: "line" });
         walk(tree, (n, p) => { if (p) edgeGradient.set(n.id, [back(branchASR.values.get(p.id)), back(branchASR.values.get(n.id))]); });
