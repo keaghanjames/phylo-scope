@@ -144,10 +144,29 @@ export const LAYER_FIELDS = {
   ],
 };
 
+LAYER_FIELDS.silhouette = [
+  { key: "image", label: "Image", type: "silhouette" },
+  { key: "anchor", label: "Placement", type: "select", options: [["free", "Anywhere (drag it on the figure)"], ["attached", "Attached to a tip or clade"]] },
+  { key: "nodeId", label: "Tip or clade", type: "node", when: (l) => l.anchor !== "free" },
+  { key: "place", label: "Position", type: "select", options: [["label", "Beside its labels"], ["aligned", "In a column on the right"], ["node", "Above the node"]], when: (l) => l.anchor !== "free" },
+  { key: "x", label: "Centre across (pt)", type: "number", min: 0, max: 750, step: 0.5, placeholder: "auto", when: (l) => l.anchor === "free" },
+  { key: "y", label: "Centre down (pt)", type: "number", min: 0, max: 900, step: 0.5, placeholder: "auto", when: (l) => l.anchor === "free" },
+  { key: "offsetX", label: "Nudge across (pt)", type: "number", min: -100, max: 100, step: 0.5, when: (l) => l.anchor !== "free" },
+  { key: "offsetY", label: "Nudge down (pt)", type: "number", min: -100, max: 100, step: 0.5, when: (l) => l.anchor !== "free" },
+  { key: "height", label: "Height (pt)", type: "number", min: 3, max: 150, step: 0.5 },
+  { key: "fill", label: "Fill", type: "color" },
+  { key: "stroke", label: "Outline", type: "colorOrNone" },
+  { key: "strokeWidth", label: "Outline width (pt)", type: "number", min: 0, max: 5, step: 0.05, when: (l) => l.stroke && l.stroke !== "none" },
+  { key: "opacity", label: "Opacity", type: "number", min: 0, max: 1, step: 0.01 },
+  { key: "rotate", label: "Rotation (°)", type: "number", min: -180, max: 180, step: 1 },
+  { key: "flipX", label: "Flip left–right", type: "bool" },
+  { key: "flipY", label: "Flip upside down", type: "bool" },
+];
+
 export const LAYER_GROUPS = [
   ["Labels", ["tipLabels", "nodeLabels", "cladeLabel"]],
   ["Symbols", ["tipPoints", "nodePoints", "supportSymbols", "pies"]],
-  ["Clades", ["highlight", "taxaLinks"]],
+  ["Clades", ["highlight", "taxaLinks", "silhouette"]],
   ["Data tracks", ["heatmap", "bars", "dots"]],
   ["Time", ["timeAxis", "geoScale", "hpd", "scaleBar"]],
 ];

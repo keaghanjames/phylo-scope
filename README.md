@@ -19,6 +19,10 @@ uploaded: trees and data stay in your browser.
 - **Clades:** highlight boxes (plain, rounded, gradient; wedges in circular layouts), colour a clade's
   branches, collapse to triangles, rotate, reroot, midpoint root, keep only a clade, stretch a clade's spacing,
   links between taxa.
+- **Silhouettes:** search [PhyloPic](https://www.phylopic.org/) by taxon (or upload your own SVG or PNG),
+  attach an image to a tip or clade or drag it anywhere, and set its size, colours, outline, rotation and flip.
+  Each image's creator and licence are kept, a credits line is written for you, and non-commercial
+  licences are flagged. SVG uploads stay vector in exports; PNG uploads stay raster.
 - **Data tracks aligned to tips:** heatmaps (several columns, separate scales), bar charts and dot/lollipop
   plots, stacked beside the tree or as rings around circular/fan trees.
 - **Ancestral states, computed in the browser:** Mk (equal rates, ML rate) marginal probabilities as node

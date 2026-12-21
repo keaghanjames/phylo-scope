@@ -233,3 +233,59 @@ test("category labels change the legend and label text but not the data", () => 
   const s3 = defaultSpec(); s3.layers = [makeLayer("tipLabels", { labelColumn: "habitat" })]; s3.scales.habitat = { labels: { Desert: "Arid" } };
   assert.ok(sceneToSVG(renderFigure({ tree, table, spec: s3 })).includes(">Arid<"));
 });
+
+test("silhouette SVGs are sanitised and keep their transforms", async () => {
+  const { parseSilhouetteSVG } = await import("../src/core/silhouette.js");
+  const s = parseSilhouetteSVG(readFileSync("test/fixtures/test-silhouette.svg", "utf8"));
+  assert.deepEqual(s.viewBox, [0, 0, 1536, 1024]);
+  const flat = JSON.stringify(s.shapes);
+  assert.ok(!/script|alert|onclick|style|image|example\.com/i.test(flat), "scripts, handlers, styles and images are dropped");
+  assert.equal(s.shapes[0].t, "g");
+  assert.equal(s.shapes[0].a.transform, "translate(0,1024) scale(0.1,-0.1)");
+  assert.equal(s.count, 2, "path + white eye; the fill=none rect is dropped");
+  assert.ok(flat.includes('"data-white":"1"'));
+  assert.throws(() => parseSilhouetteSVG("<html></html>"), /isn't an SVG/);
+  assert.throws(() => parseSilhouetteSVG('<svg viewBox="0 0 10 10"><text>hi</text></svg>'), /No filled shapes/);
+});
+
+test("licences and credits", async () => {
+  const { describeLicense, silhouetteCredits } = await import("../src/core/silhouette.js");
+  assert.equal(describeLicense("https://creativecommons.org/publicdomain/zero/1.0/").needsCredit, false);
+  const nc = describeLicense("https://creativecommons.org/licenses/by-nc-sa/3.0/");
+  assert.equal(nc.short, "CC BY-NC-SA 3.0"); assert.ok(nc.nonCommercial && nc.shareAlike);
+  assert.equal(describeLicense("https://creativecommons.org/licenses/by/4.0/").short, "CC BY 4.0");
+  const vb = [0, 0, 10, 10], shapes = [{ t: "path", a: { d: "M0,0H10V10Z" }, c: null }];
+  const layers = [
+    { type: "silhouette", image: { uuid: "a", name: "Antechinus", attribution: "A. Person", license: "https://creativecommons.org/licenses/by/3.0/", source: "phylopic", viewBox: vb, shapes } },
+    { type: "silhouette", image: { uuid: "a", name: "Antechinus", attribution: "A. Person", license: "https://creativecommons.org/licenses/by/3.0/", source: "phylopic", viewBox: vb, shapes } },
+    { type: "silhouette", image: { uuid: "b", name: "Sminthopsis", attribution: "B. Person", license: "https://creativecommons.org/licenses/by-nc/3.0/", source: "phylopic", viewBox: vb, shapes } },
+  ];
+  const c = silhouetteCredits(layers);
+  assert.equal(c.items.length, 2, "same image credited once");
+  assert.match(c.sentence, /Antechinus, A\. Person \(CC BY 3\.0\); Sminthopsis, B\. Person \(CC BY-NC 3\.0\)/);
+  assert.equal(c.nonCommercial.length, 1);
+});
+
+test("silhouettes render as vector groups, free or attached, and survive PDF export", async () => {
+  const { parseSilhouetteSVG } = await import("../src/core/silhouette.js");
+  const image = { ...parseSilhouetteSVG(readFileSync("test/fixtures/test-silhouette.svg", "utf8")), name: "Test beast", source: "upload" };
+  const tree = assignIds(ladderize(assignIds(parseTreeText(readFileSync("public/examples/simulated_48taxa.tre", "utf8"))[0].tree)));
+  const T = tipNames(tree);
+  for (const type of ["rectangular", "fan", "daylight"]) {
+    const s = defaultSpec(); s.layout.type = type;
+    s.layers = [makeLayer("tipLabels"),
+      makeLayer("silhouette", { image, anchor: "free", x: 60, y: 40, height: 30, fill: "#D55E00", stroke: "#000000", strokeWidth: 0.5, rotate: 20, flipX: true }),
+      makeLayer("silhouette", { image, anchor: "attached", nodeId: mrcaByNames(tree, T.filter((x) => x.startsWith("Antea_"))), place: "aligned", height: 20 }),
+      makeLayer("silhouette", { image, anchor: "attached", nodeId: tree.children[0].children[0].id, place: "node", height: 10 }),
+      makeLayer("silhouette", { image, anchor: "attached", nodeId: [...(function* g(n) { if (!n.children.length) yield n; else for (const c of n.children) yield* g(c); })(tree)][3].id, place: "label", height: 8 })];
+    const fig = renderFigure({ tree, table: null, spec: s });
+    const svg = sceneToSVG(fig);
+    assert.equal((svg.match(/<g id="silhouette-Test-beast/g) || []).length, 4, type + ": four silhouette groups");
+    assert.ok(/fill="#d55e00"/i.test(svg) && svg.includes('fill="#FFFFFF"'), type + ": fill colour and white details");
+    assert.ok(!/<image|script/.test(svg) && !svg.includes("NaN"), type + ": vector only, no NaN");
+    assert.equal(fig.silhouettes.length, 4);
+    const free = fig.silhouettes[0]; close(free.cx, 60); close(free.cy, 40);
+    const raw = sceneToPDF(fig).output();
+    assert.ok(!/\/Subtype \/Image/.test(raw), type + ": PDF has no images");
+  }
+});

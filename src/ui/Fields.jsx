@@ -58,11 +58,16 @@ export function Select({ value, onChange, options, numeric }) {
 
 export function Color({ value, onChange, allowNone = false }) {
   const none = !value || value === "none";
+  // Keep what's being typed until it's a full colour, so the box can be typed in by hand
+  const [draft, setDraft] = useState(null);
   return (
     <span className="ps-color">
       <input type="color" value={none ? "#000000" : value} disabled={none && allowNone} onChange={(e) => onChange(e.target.value.toUpperCase())} />
-      <input className="ps-input ps-hex" value={none ? "none" : value} onChange={(e) => {
-        const v = e.target.value.trim();
+      <input className="ps-input ps-hex" value={draft ?? (none ? "none" : value)} onBlur={() => setDraft(null)} onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        let v = raw.trim();
+        if (/^[0-9a-fA-F]{6}$/.test(v)) v = "#" + v;
         if (allowNone && (v === "" || v === "none")) onChange("none");
         else if (/^#[0-9a-fA-F]{6}$/.test(v)) onChange(v.toUpperCase());
       }} />

@@ -1,0 +1,12 @@
+<?xml version="1.0" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.0" width="1536" height="1024" viewBox="0 0 1536 1024">
+<style>path{fill:red}</style>
+<script>alert(1)</script>
+<metadata>test fixture, drawn for phyloScope tests</metadata>
+<g transform="translate(0,1024) scale(0.1,-0.1)" fill="#000000" stroke="none">
+<path d="M2000 3240 L2600 4640 L3800 5540 L5600 5940 L7600 5840 L9000 5540 L9800 6040 L10400 6940 L11100 7240 L11500 6940 L11300 6440 L11800 6240 L12400 5640 L12200 5040 L11500 4840 L10900 4440 L10600 3740 L10400 2640 L10000 2440 L9900 3240 L9000 3840 L7000 3740 L5600 3840 L4700 3240 L4500 2340 L4100 2240 L4000 3240 L3300 3640 L2800 3040 L2400 2040 L1500 1240 L600 940 L400 1240 L1200 1640 L1700 2340z" onclick="alert(1)"/>
+</g>
+<circle cx="1150" cy="420" r="14" fill="#FFFFFF"/>
+<rect x="0" y="0" width="10" height="10" fill="none"/>
+<image href="http://example.com/x.png" width="5" height="5"/>
+</svg>

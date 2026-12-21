@@ -54,7 +54,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
   const css = FONTS[font].css;
   const mkId = idFactory();
   const join = joinTipData(tree, table);
-  const UNROOTED_OK = new Set(["tipLabels", "nodeLabels", "supportSymbols", "tipPoints", "nodePoints", "pies", "scaleBar", "highlight"]);
+  const UNROOTED_OK = new Set(["tipLabels", "nodeLabels", "supportSymbols", "tipPoints", "nodePoints", "pies", "scaleBar", "highlight", "silhouette"]);
   const isUnrooted = S.layout.type === "unrooted" || S.layout.type === "daylight";
   // unrooted layouts have no tip axis, so tracks, boxes, clade bars and time axes don't apply
   const layers = S.layers.filter((l) => l.visible && (!isUnrooted || (UNROOTED_OK.has(l.type) && (l.type !== "highlight" || l.style === "branches"))));
@@ -192,7 +192,12 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
     levelW[k] = Math.max(...cs.map((c) => c.layer.offset + c.layer.barWidth + c.layer.textOffset +
       (c.layer.rotate ? c.size * 1.2 : textWidth(c.layer.text, c.size, font, c.layer.italic, c.layer.bold))));
   }
-  const cladeW = levelW.reduce((s, w) => s + w, 0);
+  const cladeW0 = levelW.reduce((s, w) => s + w, 0);
+  // silhouettes attached beside labels or in an aligned column need room on the outside
+  const silAspect = (l) => (l.image ? l.image.viewBox[2] / l.image.viewBox[3] : 1);
+  const silW = Math.max(0, ...L("silhouette").filter((l) => l.image && l.anchor !== "free" && l.place !== "node")
+    .map((l) => 4 + (vertical ? l.height : l.height * silAspect(l)) + Math.max(0, l.offsetX || 0)));
+  const cladeW = cladeW0 + silW;
 
   // legends (computed before geometry so we can reserve space)
   const legendFont = S.legend.fontSize || baseSize;
@@ -1023,6 +1028,54 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
     root.push(el("g", { id: mkId("clade-labels") }, els));
   }
 
+  // ------------------------------------------------ silhouettes
+  const silMeta = [];
+  let freeLeft = 0;
+  const silLayers = L("silhouette").filter((l) => l.image);
+  if (silLayers.length) {
+    const els = [];
+    const alignedU = Math.max(labelsEndU, trackCursor) + cladeW0 + 4;
+    silLayers.forEach((l) => {
+      const im = l.image;
+      const [vx, vy, vw, vh] = im.viewBox;
+      const h = Math.max(1, l.height), s = h / vh, w = vw * s;
+      const alongU = vertical ? h : w; // extent along the depth axis
+      let cx = null, cy = null;
+      if (l.anchor !== "free" && cs.kind !== "free" && l.nodeId != null && geo.nodes.has(l.nodeId)) {
+        const info = geo.nodes.get(l.nodeId);
+        if (l.place === "node") {
+          const [x, y] = nodeXY(l.nodeId); cx = x; cy = y - h / 2 - 2;
+        } else {
+          const tipsIn = info.tip ? [info] : cladeTips(info);
+          const u0 = l.place === "aligned" ? alignedU : Math.max(...tipsIn.map((t) => (tipLayer ? labelEndU(t) : tipDepthU(t)))) + 4;
+          [cx, cy] = P(u0 + alongU / 2, info.tip ? info.pos : (info.span[0] + info.span[1]) / 2);
+        }
+        cx += l.offsetX || 0; cy += l.offsetY || 0;
+      } else if (l.anchor !== "free" && cs.kind === "free" && l.nodeId != null && cs.xy.has(l.nodeId)) {
+        const [x, y] = freeXY(l.nodeId); cx = x + (l.offsetX || 0) + w / 2 + 4; cy = y + (l.offsetY || 0);
+      } else {
+        // free placement: page coordinates of the centre; by default in the top-left corner, which is usually empty
+        if (l.x == null) { cx = m + w / 2 + 4 + freeLeft; freeLeft += w + 6; } else cx = l.x;
+        cy = l.y ?? (m + h / 2);
+      }
+      const sx = (l.flipX ? -1 : 1) * s, sy = (l.flipY ? -1 : 1) * s;
+      const tr = `translate(${r2(cx)} ${r2(cy)})` + (l.rotate ? ` rotate(${r2(l.rotate)})` : "") + ` scale(${+sx.toPrecision(6)} ${+sy.toPrecision(6)}) translate(${r2(-vx - vw / 2)} ${r2(-vy - vh / 2)})`;
+      const strokeOn = l.stroke && l.stroke !== "none" && l.strokeWidth > 0;
+      const paint = (a) => ({
+        fill: a["data-white"] ? "#FFFFFF" : hex(l.fill),
+        ...(strokeOn && !a["data-white"] ? { stroke: hex(l.stroke), "stroke-width": +(l.strokeWidth / s).toPrecision(5), "stroke-linejoin": "round" } : { stroke: "none" }),
+      });
+      const conv = (n) => (n.t === "g"
+        ? el("g", { ...n.a }, (n.c || []).map(conv))
+        : el(n.t, { ...Object.fromEntries(Object.entries(n.a).filter(([k]) => k !== "data-white")), ...paint(n.a) }));
+      els.push(el("g", { id: mkId("silhouette-" + (im.name || "image")), transform: tr, ...(l.opacity < 1 ? { opacity: l.opacity } : {}) }, im.shapes.map(conv)));
+      // axis-aligned box for the editor's drag handles (rotation ignored for simplicity)
+      const rad = (l.rotate || 0) * DEG; const bw = Math.abs(w * Math.cos(rad)) + Math.abs(h * Math.sin(rad)), bh = Math.abs(w * Math.sin(rad)) + Math.abs(h * Math.cos(rad));
+      silMeta.push({ id: l.id, cx, cy, box: [cx - bw / 2, cy - bh / 2, bw, bh] });
+    });
+    root.push(el("g", { id: mkId("silhouettes") }, els));
+  }
+
   // ------------------------------------------------ time axis / scale bar / geo
   let bottomY = cs.contentBottom + 2;
   if (axisLayer && timeOf && cs.kind === "cart") {
@@ -1194,7 +1247,7 @@ export function renderFigure({ tree, table, spec, asrCache = new Map() }) {
   const bg = S.page.background && S.page.background !== "none" ? [el("rect", { id: mkId("page-background"), x: 0, y: 0, width: r2(W), height: r2(H), fill: hex(S.page.background) })] : [];
   const scene = el("g", { id: "figure" }, [...bg, ...root]);
   return {
-    scene, width: W, height: H, nodeMeta,
+    scene, width: W, height: H, nodeMeta, silhouettes: silMeta,
     stats: { tips: geo.tips.length, matched: join.matched, total: join.total, unmatched: join.unmatched },
     asr: { branch: branchASR },
   };

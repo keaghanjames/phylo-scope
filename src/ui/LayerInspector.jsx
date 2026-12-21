@@ -1,9 +1,22 @@
 import { LAYER_FIELDS } from "./schemas.js";
 import { Row, Num, Text, Bool, Select, Color } from "./Fields.jsx";
+import SilhouettePicker from "./SilhouettePicker.jsx";
 
 export default function LayerInspector({ layer, onChange, ctx }) {
   const fields = LAYER_FIELDS[layer.type] || [];
   const set = (k, v) => onChange({ ...layer, [k]: v });
+  if (layer.type === "silhouette") {
+    // the picker sets several keys at once (image + search)
+    const setMany = (patch) => onChange({ ...layer, ...patch });
+    return (
+      <div className="ps-inspector">
+        <SilhouettePicker layer={layer} onChange={setMany} hint={ctx.nameForNode(layer.nodeId)} />
+        {fields.filter((f) => f.type !== "silhouette" && (!f.when || f.when(layer))).map((f) => (
+          <Field key={f.key} f={f} value={layer[f.key]} set={(v) => set(f.key, v)} ctx={ctx} layer={layer} />
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="ps-inspector">
       {fields.filter((f) => !f.when || f.when(layer)).map((f) => (

@@ -136,3 +136,26 @@
 .ps-slider.auto { opacity: 0.35; }
 .ps-num-wrap .ps-num { width: 54px; text-align: right; font-variant-numeric: tabular-nums; }
 .ps-build { font-weight: 400; font-size: 11px; color: var(--ps-dim); margin-left: 2px; font-family: ui-monospace, Menlo, monospace; }
+
+.ps-hit-sil { fill: transparent; stroke: transparent; cursor: move; }
+.ps-hit-sil:hover { stroke: var(--ps-accent); stroke-width: 0.6; stroke-dasharray: 2 2; }
+.ps-hit-sil.sel { stroke: var(--ps-accent); stroke-width: 0.8; stroke-dasharray: 2 2; }
+.ps-sil { padding: 6px 0 4px; display: grid; gap: 6px; }
+.ps-sil-current { display: flex; gap: 8px; align-items: center; }
+.ps-sil-thumb { width: 56px; height: 56px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--ps-line); border-radius: 6px; background: #fff; flex: 0 0 auto; }
+.ps-sil-thumb img { max-width: 52px; max-height: 52px; }
+.ps-sil-meta { display: flex; flex-direction: column; gap: 2px; font-size: 12px; min-width: 0; }
+.ps-sil-search { display: flex; gap: 4px; }
+.ps-sil-search .ps-input { flex: 1; max-width: none; }
+.ps-chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.ps-mini.on { border-color: var(--ps-accent); background: var(--ps-accent-soft); }
+.ps-sil-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.ps-sil-item { position: relative; aspect-ratio: 1; border: 1px solid var(--ps-line); background: #fff; border-radius: 6px; padding: 4px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 10px; }
+.ps-sil-item img { max-width: 100%; max-height: 100%; }
+.ps-sil-item.on, .ps-sil-item:hover { border-color: var(--ps-accent); box-shadow: 0 0 0 2px var(--ps-accent-soft); }
+.ps-sil-lic { position: absolute; right: 2px; bottom: 2px; font-size: 9px; padding: 0 3px; border-radius: 3px; background: #eee; color: #444; }
+.ps-sil-lic.pd { background: var(--ps-accent-soft); color: var(--ps-accent); }
+.ps-sil-lic.nc { background: #fde8e6; color: var(--ps-err); }
+.ps-credits { margin-top: 10px; border-top: 1px solid var(--ps-line); padding-top: 8px; font-size: 12px; }
+.ps-credits ul { margin: 4px 0; padding-left: 16px; }
+.ps-credits textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 6px; border: 1px solid var(--ps-line); border-radius: 5px; }

@@ -10,6 +10,7 @@ import { defaultSpec, makeLayer, LAYER_TYPES, renameColumn } from "../core/spec.
 import { EXAMPLES, presetSpec } from "../core/presets.js";
 import { SEQUENTIAL, QUALITATIVE, makeColorScale } from "../core/scales.js";
 import { LAYER_GROUPS } from "./schemas.js";
+import { silhouetteCredits } from "../core/silhouette.js";
 import LayerInspector from "./LayerInspector.jsx";
 import { Row, Num, Bool, Select, Color, Section, Text } from "./Fields.jsx";
 import "./studio.css";
@@ -218,11 +219,35 @@ export default function Studio() {
     return () => el.removeEventListener("wheel", onWheel);
   });
 
+  // drag silhouettes on the canvas: free ones move, attached ones get nudged
+  const dragRef = useRef(null);
+  const startDrag = (e, meta) => {
+    e.stopPropagation(); e.preventDefault();
+    const l = doc.spec.layers.find((x) => x.id === meta.id); if (!l) return;
+    setActiveLayer(l.id); setTab("layers");
+    dragRef.current = { id: l.id, x0: e.clientX, y0: e.clientY, free: l.anchor === "free", ox: l.anchor === "free" ? (l.x ?? meta.cx) : (l.offsetX || 0), oy: l.anchor === "free" ? (l.y ?? meta.cy) : (l.offsetY || 0) };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const moveDrag = (e) => {
+    const d = dragRef.current; if (!d) return;
+    const dx = (e.clientX - d.x0) / z, dy = (e.clientY - d.y0) / z;
+    const r = (v) => Math.round(v * 2) / 2;
+    const clamp = (v, hi) => Math.min(Math.max(v, 0), hi); // keep a free silhouette's centre on the page
+    setSpec((s) => ({ ...s, layers: s.layers.map((x) => (x.id !== d.id ? x : d.free ? { ...x, x: r(clamp(d.ox + dx, fig?.width ?? Infinity)), y: r(clamp(d.oy + dy, fig?.height ?? Infinity)) } : { ...x, offsetX: r(d.ox + dx), offsetY: r(d.oy + dy) })) }), "drag:" + d.id);
+  };
+  const endDrag = () => { dragRef.current = null; };
+
   const ctx = useMemo(() => ({
     columns: doc?.table ? doc.table.columns.filter((c) => c.type !== "key") : [],
     annotationKeys: doc?.tree ? annotationKeys(doc.tree) : [],
     tipNames: doc?.tree ? tipNames(doc.tree) : [],
     selected, describeNode,
+    nameForNode: (id) => {
+      if (id == null || !doc?.tree) return "";
+      const n = findById(doc.tree, id); if (!n) return "";
+      if (isTip(n)) return n.name.replace(/_/g, " ");
+      return commonGenus(descendantTips(n).map((t) => t.name)) || "";
+    },
   }), [doc, selected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ------------------------------------------------------------ render
@@ -290,6 +315,12 @@ export default function Studio() {
               <div className="ps-page" style={{ width: fig.width * z, height: fig.height * z }}>
                 <div className="ps-svg" dangerouslySetInnerHTML={{ __html: svgString }} />
                 <svg className="ps-hit" width={fig.width * z} height={fig.height * z} viewBox={`0 0 ${fig.width} ${fig.height}`}>
+                  {(fig.silhouettes || []).map((sm) => (
+                    <rect key={sm.id} x={sm.box[0]} y={sm.box[1]} width={sm.box[2]} height={sm.box[3]}
+                      className={"ps-hit-sil" + (activeLayer === sm.id ? " sel" : "")}
+                      onPointerDown={(e) => startDrag(e, sm)} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
+                      onClick={(e) => e.stopPropagation()}><title>Drag to move</title></rect>
+                  ))}
                   {[...fig.nodeMeta.entries()].map(([id, m]) => (
                     <circle key={id} cx={m.xy[0]} cy={m.xy[1]} r={Math.max(3.5, 6 / z)}
                       className={"ps-hit-node" + (id === selected ? " sel" : "") + (m.tip ? " tip" : "")}
@@ -478,6 +509,7 @@ function LayersPanel({ spec, setSpec, active, setActive, addLayer, ctx }) {
     const base = LAYER_TYPES[l.type]?.name || l.type;
     if (l.type === "cladeLabel" || l.type === "highlight") return `${base}: ${l.text || l.label || ctx.describeNode(l.nodeId)}`;
     if (l.type === "heatmap") return `${base}: ${(l.columns || []).join(", ") || "no columns"}`;
+    if (l.type === "silhouette") return `${base}: ${l.image?.name || "not chosen yet"}`;
     if (l.column) return `${base}: ${l.column}`;
     return base;
   };
@@ -489,7 +521,7 @@ function LayersPanel({ spec, setSpec, active, setActive, addLayer, ctx }) {
           <div className="ps-add-pop">
             {LAYER_GROUPS.map(([g, types]) => (
               <div key={g}><div className="ps-add-group">{g}</div>
-                {types.map((t) => <button key={t} onClick={() => { setAdding(false); addLayer(t, t === "highlight" || t === "cladeLabel" ? { nodeId: ctx.selected } : {}); }}>{LAYER_TYPES[t].name}</button>)}
+                {types.map((t) => <button key={t} onClick={() => { setAdding(false); addLayer(t, t === "highlight" || t === "cladeLabel" ? { nodeId: ctx.selected } : t === "silhouette" && ctx.selected != null ? { anchor: "attached", nodeId: ctx.selected, search: ctx.nameForNode(ctx.selected) } : {}); }}>{LAYER_TYPES[t].name}</button>)}
               </div>
             ))}
           </div>
@@ -514,6 +546,28 @@ function LayersPanel({ spec, setSpec, active, setActive, addLayer, ctx }) {
         ))}
       </ul>
       <p className="ps-note">Data tracks are drawn in list order, from the tree outwards.</p>
+      <SilhouetteCredits layers={layers} />
+    </div>
+  );
+}
+
+function SilhouetteCredits({ layers }) {
+  const [copied, setCopied] = useState(false);
+  const c = silhouetteCredits(layers);
+  if (!c.items.length) return null;
+  return (
+    <div className="ps-credits">
+      <div className="ps-row-label"><b>Silhouette credits</b></div>
+      <ul>{c.items.map((i) => <li key={i.uuid || i.name}>{i.line}{i.lic.nonCommercial ? " — non-commercial" : ""}</li>)}</ul>
+      {c.sentence && (
+        <>
+          <p className="ps-dim">For your figure legend or acknowledgements:</p>
+          <textarea readOnly value={c.sentence} rows={3} />
+          <button type="button" className="ps-mini" onClick={() => { navigator.clipboard?.writeText(c.sentence); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy credits"}</button>
+        </>
+      )}
+      {c.nonCommercial.length > 0 && <p className="ps-warn">{c.nonCommercial.length} silhouette{c.nonCommercial.length > 1 ? "s use" : " uses"} a non-commercial licence. Most journals count as commercial use, so pick another or ask the creator through PhyloPic.</p>}
+      {c.shareAlike.length > 0 && <p className="ps-dim">ShareAlike licences ask that the figure be shared under the same licence.</p>}
     </div>
   );
 }
@@ -652,6 +706,7 @@ function NodePanel({ node, doc, spec, setSpec, addLayer, treeEdit, guessName, se
           <div className="ps-actions">
             <button className="ps-btn" disabled={rename === node.name || !rename} onClick={() => treeEdit((t) => { const c = structuredClone(t); findById(c, node.id).name = rename; return c; })}>Rename</button>
             <button className="ps-btn" onClick={() => addLayer("highlight", { nodeId: node.id, label: node.name })}>Highlight</button>
+            <button className="ps-btn" onClick={() => addLayer("silhouette", { anchor: "attached", nodeId: node.id, place: "label", height: 12, search: node.name.replace(/_/g, " ") })}>Add silhouette</button>
             <button className="ps-btn danger" onClick={() => { treeEdit((t) => dropTips(t, [node.name]), false); }}>Drop tip</button>
           </div>
         </>
@@ -660,6 +715,7 @@ function NodePanel({ node, doc, spec, setSpec, addLayer, treeEdit, guessName, se
           <button className="ps-btn" onClick={() => addLayer("highlight", { nodeId: node.id, label: guessName(node) })}>Highlight clade</button>
           <button className="ps-btn" onClick={() => addLayer("highlight", { nodeId: node.id, style: "branches", fill: "#D55E00", label: guessName(node) })}>Colour branches</button>
           <button className="ps-btn" onClick={() => addLayer("cladeLabel", { nodeId: node.id, text: guessName(node), italic: guessName(node) !== "Clade" })}>Label clade</button>
+          <button className="ps-btn" onClick={() => addLayer("silhouette", { anchor: "attached", nodeId: node.id, place: "aligned", search: guessName(node) === "Clade" ? "" : guessName(node) })}>Add silhouette</button>
           {isCollapsed
             ? <button className="ps-btn" onClick={() => setSpec((s) => { const c = { ...s.collapsed }; delete c[node.id]; return { ...s, collapsed: c }; })}>Expand</button>
             : <button className="ps-btn" onClick={() => setSpec((s) => ({ ...s, collapsed: { ...s.collapsed, [node.id]: { label: `${guessName(node) === "Clade" ? "Clade" : guessName(node)} (${tips.length})` } } }))}>Collapse</button>}
