@@ -20,6 +20,7 @@ import { silhouetteCredits } from "../core/silhouette.js";
 import LayerInspector from "./LayerInspector.jsx";
 import { Row, Num, Bool, Select, Color, Section, Text } from "./Fields.jsx";
 import "./studio.css";
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Copy, Minus, Plus, Redo2, Undo2, X } from "lucide-react";
 
 const BASE = import.meta.env.BASE_URL;
 /* global __PHYLOSCOPE_BUILD__ */
@@ -467,7 +468,7 @@ export default function Studio() {
   return (
     <div className="ps-app" onClick={() => setMenu(null)}>
       <header className="ps-top" onClick={(e) => e.stopPropagation()}>
-        <div className="ps-brand"><img src={BASE + "favicon.svg"} alt="" /><span>phyloScope</span><em>2.0</em><small className="ps-build" title="Version of the code that is running">build {BUILD}</small></div>
+        <div className="ps-brand"><img src={BASE + "favicon.svg"} alt="" /><span>phyloScope</span><em title={"Build " + BUILD}>2.0</em></div>
         <div className="ps-toolbar">
           <Menu label="Tree" open={menu === "tree"} onToggle={() => setMenu(menu === "tree" ? null : "tree")}>
             <button onClick={() => { setMenu(null); pickFile(".nwk,.tre,.tree,.nex,.nexus,.nxs,.txt", loadTreeText); }}>Open tree file…</button>
@@ -490,8 +491,8 @@ export default function Studio() {
             {EXAMPLES.map((ex) => <button key={ex.id} onClick={() => loadExample(ex)}>{ex.name}</button>)}
           </Menu>
           <span className="ps-sep" />
-          <button className="ps-btn" disabled={!st.past.length} onClick={() => dispatch({ type: "undo" })} title="Undo (Ctrl/⌘ Z)">↶ Undo</button>
-          <button className="ps-btn" disabled={!st.future.length} onClick={() => dispatch({ type: "redo" })} title="Redo (Ctrl/⌘ Shift Z)">↷ Redo</button>
+          <button className="ps-btn" disabled={!st.past.length} onClick={() => dispatch({ type: "undo" })} title="Undo (Ctrl/⌘ Z)"><Undo2 className="ps-ico" />Undo</button>
+          <button className="ps-btn" disabled={!st.future.length} onClick={() => dispatch({ type: "redo" })} title="Redo (Ctrl/⌘ Shift Z)"><Redo2 className="ps-ico" />Redo</button>
           <span className="ps-sep" />
           <Menu label="Project" open={menu === "proj"} onToggle={() => setMenu(menu === "proj" ? null : "proj")}>
             <button onClick={() => { setMenu(null); saveProject(); }}>Save project file</button>
@@ -500,20 +501,20 @@ export default function Studio() {
             <button onClick={() => { setMenu(null); if (confirm("Start over? Unsaved changes to this figure will be lost.")) { localStorage.removeItem(STORE_KEY); dispatch({ type: "reset", doc: null }); } }}>New figure</button>
           </Menu>
           <Menu label="Export" primary open={menu === "exp"} onToggle={() => setMenu(menu === "exp" ? null : "exp")} disabled={!fig || fig.error}>
-            <button onClick={exportSVG}>SVG (vector, for Illustrator / Inkscape)</button>
-            <button onClick={exportPDF}>PDF (vector)</button>
+            <button onClick={exportSVG}>SVG<small>Vector, editable in Illustrator and Inkscape</small></button>
+            <button onClick={exportPDF}>PDF<small>Vector, with live text</small></button>
             <hr />
             <button onClick={() => exportPNG(300)}>PNG 300 dpi</button>
             <button onClick={() => exportPNG(600)}>PNG 600 dpi</button>
             <hr />
-            <button onClick={exportR}>R code (ggtree), to redraw this figure in R</button>
+            <button onClick={exportR}>R code<small>Redraws this figure with ggtree</small></button>
           </Menu>
         </div>
         <span className="ps-links">
           <button type="button" className="ps-link" onClick={() => setModal("news")}>What's new</button>
           <button type="button" className="ps-link" onClick={() => setModal("cite")}>Cite</button>
           <button type="button" className="ps-link" onClick={() => setModal("feedback")}>Feedback</button>
-          <a className="ps-classic" href="?classic">classic viewer</a>
+          <a className="ps-classic" href="?classic">Classic viewer</a>
         </span>
       </header>
 
@@ -533,7 +534,7 @@ export default function Studio() {
 
         <section className={"ps-canvas" + (panning ? " panning" : "")} ref={canvasRef} onClick={() => { setSelected(null); setMulti(new Set()); }}
           onClickCapture={swallowClickAfterPan} onPointerDown={onPanDown} onPointerMove={onPanMove} onPointerUp={onPanUp} onPointerCancel={onPanUp}>
-          {focusId != null && <button type="button" className="ps-focus-back" onClick={(e) => { e.stopPropagation(); setFocusId(null); }}>↩ Full tree</button>}
+          {focusId != null && <button type="button" className="ps-btn ps-focus-back" onClick={(e) => { e.stopPropagation(); setFocusId(null); }}><ArrowLeft className="ps-ico" />Full tree</button>}
           {fig?.error && <div className="ps-error">Couldn't draw the figure: {fig.error}</div>}
           {fig && !fig.error && (
             <div className="ps-page">
@@ -550,12 +551,12 @@ export default function Studio() {
             </div>
           )}
           <div className="ps-zoom" onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => zoomTo(z / 1.5)}>−</button>
+            <button onClick={() => zoomTo(z / 1.5)} title="Zoom out"><Minus className="ps-ico" /></button>
             <span>{Math.round(z * 100 * (96 / 72))}%</span>
-            <button onClick={() => zoomTo(z * 1.5)}>+</button>
+            <button onClick={() => zoomTo(z * 1.5)} title="Zoom in"><Plus className="ps-ico" /></button>
             <button onClick={() => setView(null)}>Fit</button>
             <button onClick={() => zoomTo(1)} title="Show at physical size">1:1</button>
-            {fig && !fig.error && <span className="ps-dim">{(fig.width / 72 * 25.4).toFixed(0)} × {(fig.height / 72 * 25.4).toFixed(0)} mm</span>}
+            {fig && !fig.error && <span className="ps-size" title="Size of the figure as it will print">{(fig.width / 72 * 25.4).toFixed(0)} × {(fig.height / 72 * 25.4).toFixed(0)} mm</span>}
           </div>
           {msg && <div className={"ps-toast " + msg.kind}>{msg.text}</div>}
         </section>
@@ -585,7 +586,7 @@ export default function Studio() {
       {modal === "source" && <SourceModal tree={doc.tree} notes={doc.spec.notes?.items} onClose={() => setModal(null)} onApply={(t) => { setModal(null); loadTreeText(t, doc.name); }} />}
       {modal === "cite" && <CiteModal onClose={() => setModal(null)} />}
       {modal === "feedback" && <FeedbackModal onClose={() => setModal(null)} />}
-      {modal === "news" && <WhatsNewModal onClose={() => { localStorage.setItem("phyloscope2-seen-news", "1"); setModal(null); }} />}
+      {modal === "news" && <WhatsNewModal build={BUILD} onClose={() => { localStorage.setItem("phyloscope2-seen-news", "1"); setModal(null); }} />}
       {modal === "table" && doc.table && <DataTableModal table={doc.table} tree={doc.tree} onClose={() => setModal(null)}
         onChange={(t, co) => { asrCache.current.clear(); setDoc((d) => ({ ...d, table: { ...t, columns: t.columns.map((c) => (c.name === t.key ? c : { ...c, type: detectType(t.rows.map((r) => r[c.name])) })) } }), co); }} />}
       {showPaste && <PasteDialog onClose={() => setShowPaste(false)} onLoad={(t) => { setShowPaste(false); loadTreeText(t, "pasted tree"); }} />}
@@ -607,7 +608,7 @@ export default function Studio() {
 function Menu({ label, open, onToggle, children, primary, disabled }) {
   return (
     <span className="ps-menu">
-      <button className={"ps-btn" + (primary ? " primary" : "")} disabled={disabled} onClick={(e) => { e.stopPropagation(); onToggle(); }}>{label} ▾</button>
+      <button className={"ps-btn" + (primary ? " primary" : "")} disabled={disabled} onClick={(e) => { e.stopPropagation(); onToggle(); }}>{label}<ChevronDown className="ps-ico" /></button>
       {open && <div className="ps-menu-pop" onClick={(e) => e.stopPropagation()}>{children}</div>}
     </span>
   );
@@ -637,8 +638,8 @@ function Welcome({ onExample, onOpen, onPaste, showPaste, setShowPaste, loadTree
           <button className="ps-btn" onClick={onPaste}>Paste Newick / NEXUS</button>
           <button className="ps-btn" onClick={onProject}>Open a project</button>
         </div>
-        <h4>Or start from an example (simulated data)</h4>
-        <div className="ps-examples">{EXAMPLES.map((ex) => <button key={ex.id} onClick={() => onExample(ex)}>{ex.name}</button>)}</div>
+        <h4>Or start from an example</h4>
+        <div className="ps-examples">{EXAMPLES.map((ex) => <button key={ex.id} onClick={() => onExample(ex)}><img src={BASE + "examples/thumbs/" + ex.id + ".webp"} alt="" loading="lazy" /><span>{ex.name}</span></button>)}</div>
         <p className="ps-dim">Nothing is uploaded: trees and data stay in this browser. <a href="?classic">Classic viewer</a></p>
         {msg && <div className={"ps-toast static " + msg.kind}>{msg.text}</div>}
       </div>
@@ -759,7 +760,7 @@ function PaletteSection({ spec, setSpec, ctx }) {
       {pals.map((p) => (
         <div className="ps-pal" key={p.name}>
           <div className="ps-pal-head"><strong>{p.name}</strong>{sw(p.colors)}
-            <button className="ps-x" title="Delete this scheme" onClick={() => setSpec((s) => ({ ...s, palettes: (s.palettes || []).filter((q) => q.name !== p.name), defaultPalette: s.defaultPalette === p.name ? null : s.defaultPalette }))}>×</button>
+            <button className="ps-x" title="Delete this scheme" onClick={() => setSpec((s) => ({ ...s, palettes: (s.palettes || []).filter((q) => q.name !== p.name), defaultPalette: s.defaultPalette === p.name ? null : s.defaultPalette }))}><X className="ps-ico" /></button>
           </div>
           <div className="ps-pal-btns">
             <span className="ps-dim">Colour:</span>
@@ -813,7 +814,7 @@ function LayersPanel({ spec, setSpec, active, setActive, addLayer, ctx }) {
   return (
     <div>
       <div className="ps-add">
-        <button className="ps-btn primary" onClick={() => setAdding(!adding)}>+ Add layer</button>
+        <button className="ps-btn primary" onClick={() => setAdding(!adding)}><Plus className="ps-ico" />Add layer</button>
         {adding && (
           <div className="ps-add-pop">
             {LAYER_GROUPS.map(([g, types]) => (
@@ -832,10 +833,10 @@ function LayersPanel({ spec, setSpec, active, setActive, addLayer, ctx }) {
               <input type="checkbox" checked={l.visible} title="Show / hide" onClick={(e) => e.stopPropagation()} onChange={(e) => setLayer({ ...l, visible: e.target.checked })} />
               <span className="ps-layer-title">{title(l)}</span>
               <span className="ps-layer-btns" onClick={(e) => e.stopPropagation()}>
-                <button title="Move up" onClick={() => move(l.id, -1)}>↑</button>
-                <button title="Move down" onClick={() => move(l.id, 1)}>↓</button>
-                <button title="Duplicate" onClick={() => dup(l)}>⧉</button>
-                <button title="Delete" onClick={() => remove(l.id)}>✕</button>
+                <button title="Move up" onClick={() => move(l.id, -1)}><ArrowUp className="ps-ico" /></button>
+                <button title="Move down" onClick={() => move(l.id, 1)}><ArrowDown className="ps-ico" /></button>
+                <button title="Duplicate" onClick={() => dup(l)}><Copy className="ps-ico" /></button>
+                <button title="Delete" onClick={() => remove(l.id)}><X className="ps-ico" /></button>
               </span>
             </div>
             {active === l.id && <LayerInspector layer={l} onChange={setLayer} ctx={ctx} />}
@@ -1005,8 +1006,8 @@ function ColumnCard({ col, table, sc, spec, setScale, setType, rename }) {
                 onCommit={(txt) => { const L = { ...(sc.labels || {}) }; if (txt.trim() && txt.trim() !== lv) L[lv] = txt.trim(); else delete L[lv]; setScale({ labels: L }); }} />
               {sc.labels?.[lv] && <span className="ps-dim" title="Value in your data">{lv}</span>}
               <span className="ps-layer-btns">
-                <button disabled={i === 0} onClick={() => { const L = [...scale.levels]; [L[i - 1], L[i]] = [L[i], L[i - 1]]; setScale({ levels: L }); }}>↑</button>
-                <button disabled={i === scale.levels.length - 1} onClick={() => { const L = [...scale.levels]; [L[i + 1], L[i]] = [L[i], L[i + 1]]; setScale({ levels: L }); }}>↓</button>
+                <button disabled={i === 0} onClick={() => { const L = [...scale.levels]; [L[i - 1], L[i]] = [L[i], L[i - 1]]; setScale({ levels: L }); }} title="Move up"><ArrowUp className="ps-ico" /></button>
+                <button disabled={i === scale.levels.length - 1} onClick={() => { const L = [...scale.levels]; [L[i + 1], L[i]] = [L[i], L[i + 1]]; setScale({ levels: L }); }} title="Move down"><ArrowDown className="ps-ico" /></button>
               </span>
             </div>
           ))}

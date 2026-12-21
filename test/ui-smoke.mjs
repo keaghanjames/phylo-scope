@@ -51,7 +51,7 @@ await click(btn("Collapse"));
 assert.ok($(".ps-svg").innerHTML.includes('id="collapsed-clades"'), "collapsed triangle drawn");
 console.log("ok collapse");
 // undo
-await click(btn("↶ Undo"));
+await click(btn("Undo"));
 assert.ok(!$(".ps-svg").innerHTML.includes('id="collapsed-clades"'), "undo removes collapse");
 console.log("ok undo");
 // label clade via node panel
@@ -88,10 +88,10 @@ console.log("ok sliders");
 
 // layers tab: add each layer type
 await click(btn("Layers"));
-await click(btn("+ Add layer"));
+await click(btn("Add layer"));
 const types = $$(".ps-add-pop button").map((b) => b.textContent);
 for (const t of types) {
-  if (!$(".ps-add-pop")) await click(btn("+ Add layer"));
+  if (!$(".ps-add-pop")) await click(btn("Add layer"));
   await click($$(".ps-add-pop button").find((b) => b.textContent === t));
   assert.ok(!$(".ps-error"), "renders after adding " + t);
 }
@@ -126,18 +126,18 @@ assert.ok($(".ps-svg").innerHTML.includes(">Closed forest<"), "relabelled catego
 console.log("ok relabel category");
 
 // export SVG
-await click(btn("Export ▾"));
+await click(btn("Export"));
 await click($$(".ps-menu-pop button").find((b) => b.textContent.startsWith("SVG")));
 assert.ok(downloads.some((d) => typeof d === "string" && d.endsWith(".svg")), "svg downloaded");
 console.log("ok export svg");
-await click(btn("Export ▾"));
+await click(btn("Export"));
 await click($$(".ps-menu-pop button").find((b) => b.textContent.startsWith("R code")));
 assert.ok(downloads.some((d) => typeof d === "string" && d.endsWith("-ggtree.R")), "R script downloaded");
 console.log("ok export R code");
 
 // all examples
 for (let i = 0; i < 7; i++) {
-  await click(btn("Examples ▾"));
+  await click(btn("Examples"));
   await click($$(".ps-menu-pop button")[i]);
   await tick(); await tick();
   assert.ok($(".ps-page svg") && !$(".ps-error"), "example " + i + " renders");

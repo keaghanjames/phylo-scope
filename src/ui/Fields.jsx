@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 
 export function Row({ label, children, hint }) {
   return (
@@ -81,7 +82,7 @@ export function Section({ title, children, right, open: open0 = true }) {
   return (
     <div className="ps-section">
       <div className="ps-section-head" onClick={() => setOpen(!open)}>
-        <span className="ps-caret">{open ? "▾" : "▸"}</span><span>{title}</span>
+        <span className="ps-caret">{open ? <ChevronDown className="ps-ico" /> : <ChevronRight className="ps-ico" />}</span><span>{title}</span>
         <span className="ps-section-right" onClick={(e) => e.stopPropagation()}>{right}</span>
       </div>
       {open && <div className="ps-section-body">{children}</div>}

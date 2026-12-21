@@ -16,6 +16,7 @@
   "dependencies": {
     "d3": "^7.9.0",
     "jspdf": "^4.2.1",
+    "lucide-react": "^1.94.0",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
     "svg2pdf.js": "^2.9.0"

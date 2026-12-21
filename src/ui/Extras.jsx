@@ -6,6 +6,7 @@ import * as d3 from "d3";
 import { walk, isTip, findById, descendantTips } from "../core/tree.js";
 import { toNewick } from "../core/io/newick.js";
 import { selectionPD, rootPath, selectionMRCA, lttPoints, hasLengths, withNotes, groupsByColumn } from "../core/treestats.js";
+import { X } from "lucide-react";
 
 const f = (v, d = 3) => (v == null || !isFinite(v) ? "–" : (+v.toFixed(d)).toLocaleString());
 const NOTE_COLORS = ["#D97706", "#16A34A", "#2563EB", "#DB2777", "#7C3AED"];
@@ -28,7 +29,7 @@ export function MultiPanel({ tree, multi, setMulti, setSelected, treeEdit, onClo
       <ul className="ps-multi-list">
         {nodes.map((n) => (
           <li key={n.id}><span>{n.name ? n.name.replace(/_/g, " ") : `clade of ${descendantTips(n).length}`}</span>
-            <button type="button" className="ps-x" title="Remove from selection" onClick={() => { const s = new Set(multi); s.delete(n.id); setMulti(s); }}>×</button></li>
+            <button type="button" className="ps-x" title="Remove from selection" onClick={() => { const s = new Set(multi); s.delete(n.id); setMulti(s); }}><X className="ps-ico" /></button></li>
         ))}
       </ul>
       {lengths && (
@@ -74,7 +75,7 @@ export function SearchBox({ tree, query, setQuery, onPick }) {
   }, [tree, query]);
   return (
     <div className="ps-search">
-      <input className="ps-input" placeholder="Search tip labels…" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <input className="ps-input" placeholder="Search tips" value={query} onChange={(e) => setQuery(e.target.value)} />
       {query.trim() && (
         <div className="ps-search-res">
           <div className="ps-dim">{matches.length} match{matches.length === 1 ? "" : "es"}{matches.length > 1 ? " · ⌘/Ctrl+click to add, ⇧+click for their clade" : ""}</div>
@@ -104,7 +105,7 @@ export function NoteEditor({ node, spec, setSpec }) {
   return (
     <div className="ps-note-ed">
       <div className="ps-row-label"><b>Note</b></div>
-      <textarea className="ps-input" rows={2} placeholder="Add a note for this node…" value={text} onChange={(e) => setText(e.target.value)}
+      <textarea className="ps-input" rows={2} placeholder="Note for this node" value={text} onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(text, color); } }} />
       <div className="ps-note-row">
         {NOTE_COLORS.map((c, i) => <button type="button" key={c} title="Note colour" className={"ps-note-swatch" + (i === color ? " on" : "")} style={{ background: NOTE_FILLS[i], borderColor: c }} onClick={() => setColor(i)} />)}
@@ -120,7 +121,7 @@ function Modal({ title, onClose, children, wide }) {
   return (
     <div className="ps-modal-bg" onClick={onClose}>
       <div className={"ps-modal" + (wide ? " wide" : "")} onClick={(e) => e.stopPropagation()}>
-        <div className="ps-modal-head"><h3>{title}</h3><button type="button" className="ps-x" onClick={onClose}>×</button></div>
+        <div className="ps-modal-head"><h3>{title}</h3><button type="button" className="ps-x" title="Close" onClick={onClose}><X className="ps-ico" /></button></div>
         {children}
       </div>
     </div>
@@ -200,7 +201,7 @@ export function CiteModal({ onClose }) {
   );
 }
 
-export function WhatsNewModal({ onClose }) {
+export function WhatsNewModal({ onClose, build }) {
   return (
     <Modal title="What's new in phyloScope 2.0" onClose={onClose}>
       <ul className="ps-news">
@@ -212,6 +213,7 @@ export function WhatsNewModal({ onClose }) {
         <li>Everything from 1.0 is still here: ⌘/Ctrl+click groups with phylogenetic diversity, ⇧+click clades, search, notes, lineages through time and the Newick source.</li>
       </ul>
       <p className="ps-dim">The previous version is still at <a href="?classic">the classic viewer</a>.</p>
+      {build && <p className="ps-build">Build {build}</p>}
     </Modal>
   );
 }
@@ -235,7 +237,7 @@ export function FeedbackModal({ onClose }) {
         <div className="ps-feedback">
           <label>Email<input className="ps-input" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
           <label>Type<select className="ps-input" value={type} onChange={(e) => setType(e.target.value)}><option value="bug">Bug report</option><option value="feature">Feature request</option><option value="general">General comment</option></select></label>
-          <label>Message<textarea className="ps-input" rows={5} placeholder="Describe the bug, feature, or comment…" value={message} onChange={(e) => setMessage(e.target.value)} /></label>
+          <label>Message<textarea className="ps-input" rows={5} placeholder="A bug, an idea or a comment" value={message} onChange={(e) => setMessage(e.target.value)} /></label>
           {status === "error" && <p className="ps-warn">Something went wrong. Please try again.</p>}
           <div className="ps-actions row"><button className="ps-btn primary" disabled={!email.includes("@") || !message.trim() || status === "sending"} onClick={send}>{status === "sending" ? "Sending…" : "Send"}</button></div>
         </div>
@@ -275,7 +277,7 @@ export function DataTableModal({ table, tree, onChange, onClose }) {
         <button className={"ps-mini" + (sort === "tree" ? " on" : "")} onClick={() => setSort("tree")}>tree order</button>
         <button className={"ps-mini" + (sort === "alpha" ? " on" : "")} onClick={() => setSort("alpha")}>A–Z</button>
         <span className="ps-sep" />
-        <input className="ps-input" placeholder="New column name…" value={newCol} onChange={(e) => setNewCol(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCol(); }} />
+        <input className="ps-input" placeholder="Column name" value={newCol} onChange={(e) => setNewCol(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCol(); }} />
         <button className="ps-btn" onClick={addCol}>Add column</button>
       </div>
       <div className="ps-table-wrap">

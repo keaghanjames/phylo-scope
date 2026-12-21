@@ -1,6 +1,7 @@
 import { LAYER_FIELDS } from "./schemas.js";
 import { Row, Num, Text, Bool, Select, Color } from "./Fields.jsx";
 import SilhouettePicker from "./SilhouettePicker.jsx";
+import { X } from "lucide-react";
 
 export default function LayerInspector({ layer, onChange, ctx }) {
   const fields = LAYER_FIELDS[layer.type] || [];
@@ -89,7 +90,7 @@ function Field({ f, value, set, ctx, layer }) {
               <Num value={t.min} step={0.01} min={0} max={1} onChange={(v) => set(value.map((x, j) => (j === i ? { ...x, min: v ?? 0 } : x)))} />
               <Color value={t.fill} onChange={(v) => set(value.map((x, j) => (j === i ? { ...x, fill: v } : x)))} />
               <Text value={t.label} onChange={(v) => set(value.map((x, j) => (j === i ? { ...x, label: v } : x)))} />
-              <button type="button" className="ps-mini" onClick={() => set(value.filter((_, j) => j !== i))}>✕</button>
+              <button type="button" className="ps-mini" onClick={() => set(value.filter((_, j) => j !== i))} title="Remove"><X className="ps-ico" /></button>
             </div>
           ))}
           <button type="button" className="ps-mini" onClick={() => set([...(value || []), { min: 0.5, fill: "#FFFFFF", label: "0.50–0.70" }])}>+ class</button>
@@ -104,7 +105,7 @@ function Field({ f, value, set, ctx, layer }) {
               <Select value={lk.from} options={ctx.tipNames} onChange={(v) => set(value.map((x, j) => (j === i ? { ...x, from: v } : x)))} />
               <span>→</span>
               <Select value={lk.to} options={ctx.tipNames} onChange={(v) => set(value.map((x, j) => (j === i ? { ...x, to: v } : x)))} />
-              <button type="button" className="ps-mini" onClick={() => set(value.filter((_, j) => j !== i))}>✕</button>
+              <button type="button" className="ps-mini" onClick={() => set(value.filter((_, j) => j !== i))} title="Remove"><X className="ps-ico" /></button>
             </div>
           ))}
           <button type="button" className="ps-mini" onClick={() => set([...(value || []), { from: ctx.tipNames[0], to: ctx.tipNames[ctx.tipNames.length - 1] }])}>+ link</button>
