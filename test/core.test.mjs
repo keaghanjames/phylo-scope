@@ -12,7 +12,7 @@ import { renderFigure } from "../src/core/render.js";
 import { sceneToSVG } from "../src/core/svg.js";
 import { sceneToPDF } from "../src/core/pdf.js";
 import { EXAMPLES, presetSpec } from "../src/core/presets.js";
-import { defaultSpec, makeLayer, LAYER_TYPES } from "../src/core/spec.js";
+import { defaultSpec, makeLayer, LAYER_TYPES, renameColumn } from "../src/core/spec.js";
 
 const close = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${a} ≈ ${b}`);
 const sumLen = (t) => { let s = 0; walk(t, (n, p) => { if (p) s += n.length || 0; }); return s; };
@@ -190,4 +190,25 @@ test("every layer type renders in every layout", () => {
       assert.ok(fig.width > 0 && fig.height > 0);
     }
   }
+});
+
+test("renaming a data column updates the table, layers, branch colouring and scales", () => {
+  const tree = assignIds(ladderize(assignIds(parseTreeText(readFileSync("public/examples/simulated_48taxa.tre", "utf8"))[0].tree)));
+  const table = parseDelimited(readFileSync("public/examples/simulated_48taxa_traits.csv", "utf8"));
+  const spec = presetSpec("fan", tree);
+  spec.layers.push(makeLayer("tipPoints", { colorBy: "habitat" }));
+  let doc = { tree, table, spec };
+  doc = renameColumn(doc, "body_mass_g", "Body mass (g)");
+  doc = renameColumn(doc, "habitat", "Habitat");
+  assert.ok(doc.table.columns.some((c) => c.name === "Body mass (g)"));
+  assert.ok(!doc.table.columns.some((c) => c.name === "body_mass_g"));
+  assert.ok(doc.table.rows.every((r) => "Body mass (g)" in r && !("body_mass_g" in r)));
+  assert.equal(doc.spec.branches.colorColumn, "Body mass (g)");
+  assert.equal(doc.spec.scales["Body mass (g)"].log, true);
+  assert.ok(doc.spec.layers.find((l) => l.type === "heatmap").columns.includes("Habitat"));
+  assert.equal(doc.spec.layers.find((l) => l.type === "tipPoints").colorBy, "Habitat");
+  assert.equal(table.columns[1].name, "habitat", "original table untouched");
+  assert.throws(() => renameColumn(doc, "Habitat", "reproduction"), /already a column/);
+  const svg = sceneToSVG(renderFigure(doc));
+  assert.ok(svg.includes(">Body mass (g)<") && svg.includes(">Habitat<"), "legends use the new names");
 });

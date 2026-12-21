@@ -6,7 +6,7 @@ import { assignIds, ladderize, rotate, reroot, midpointRoot, extract, dropTips, 
 import { renderFigure } from "../core/render.js";
 import { sceneToSVG } from "../core/svg.js";
 import { sceneToPDF } from "../core/pdf.js";
-import { defaultSpec, makeLayer, LAYER_TYPES } from "../core/spec.js";
+import { defaultSpec, makeLayer, LAYER_TYPES, renameColumn } from "../core/spec.js";
 import { EXAMPLES, presetSpec } from "../core/presets.js";
 import { SEQUENTIAL, QUALITATIVE, makeColorScale } from "../core/scales.js";
 import { LAYER_GROUPS } from "./schemas.js";
@@ -530,6 +530,10 @@ function DataPanel({ doc, setDoc, fig, onLoad, clearAsr }) {
     const rows = d.table.rows.map((r) => ({ ...r, [col]: r[col] == null ? null : type === "continuous" ? (isNaN(Number(r[col])) ? null : Number(r[col])) : String(r[col]) }));
     return { ...d, table: { ...d.table, columns: cols, rows } };
   }); };
+  const rename = (from, to) => {
+    try { clearAsr(); setDoc((d) => renameColumn(d, from, to)); return null; }
+    catch (e) { return e.message; }
+  };
   return (
     <div>
       <div className="ps-data-head">
@@ -541,18 +545,38 @@ function DataPanel({ doc, setDoc, fig, onLoad, clearAsr }) {
       </div>
       {stats && <p className={stats.matched < stats.total ? "ps-warn" : "ps-ok"}>{stats.matched} of {stats.total} tips matched a row.{stats.unmatched.length ? ` ${stats.unmatched.length} rows match no tip.` : ""}</p>}
       {stats?.unmatched?.length > 0 && <details className="ps-unmatched"><summary>Rows with no matching tip</summary>{stats.unmatched.slice(0, 50).join(", ")}{stats.unmatched.length > 50 ? " …" : ""}</details>}
-      {t.columns.filter((c) => c.type !== "key").map((c) => (
-        <ColumnCard key={c.name} col={c} table={t} sc={doc.spec.scales[c.name] || {}} setScale={(p) => setScale(c.name, p)} setType={(ty) => setType(c.name, ty)} />
+      {t.columns.filter((c) => c.type !== "key").map((c, i) => (
+        <ColumnCard key={i} col={c} table={t} sc={doc.spec.scales[c.name] || {}} setScale={(p) => setScale(c.name, p)} setType={(ty) => setType(c.name, ty)} rename={(to) => rename(c.name, to)} />
       ))}
     </div>
   );
 }
 
-function ColumnCard({ col, table, sc, setScale, setType }) {
+function ColumnName({ name, rename }) {
+  const [draft, setDraft] = useState(name);
+  const [err, setErr] = useState(null);
+  const commit = () => {
+    if (draft.trim() === name) { setDraft(name); setErr(null); return; }
+    const e = rename(draft);
+    if (e) setErr(e); else setErr(null);
+  };
+  return (
+    <>
+      <Row label="Name" hint="Shown in legends, heatmap columns and axis titles. Everything that uses this column follows the new name.">
+        <input className="ps-input" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { setDraft(name); setErr(null); } }} />
+      </Row>
+      {err && <p className="ps-warn">{err}</p>}
+    </>
+  );
+}
+
+function ColumnCard({ col, table, sc, setScale, setType, rename }) {
   const vals = table.rows.map((r) => r[col.name]);
   const scale = makeColorScale(vals, col.type, sc);
   return (
     <Section title={col.name} open={false} right={<span className="ps-dim">{col.type === "continuous" ? "numeric" : `${scale.levels.length} categories`}</span>}>
+      <ColumnName key={col.name} name={col.name} rename={rename} />
       <Row label="Type"><Select value={col.type} onChange={setType} options={[["continuous", "Numeric (continuous)"], ["discrete", "Categories (discrete)"]]} /></Row>
       {col.type === "continuous" ? (
         <>

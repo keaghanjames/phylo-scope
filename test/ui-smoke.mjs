@@ -89,6 +89,18 @@ console.log("ok added", types.length, "layer types");
 await click(btn("Data"));
 assert.ok($(".ps-ok") || $(".ps-warn"), "match summary shows");
 console.log("ok data:", ($(".ps-ok") || $(".ps-warn")).textContent);
+// rename a column
+await click($$(".ps-section-head").find((h) => h.textContent.includes("habitat")));
+const nameInput = $$(".ps-row").find((r) => r.textContent.startsWith("Name"))?.querySelector("input");
+assert.ok(nameInput, "column name field");
+await act(async () => {
+  const setter = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set;
+  setter.call(nameInput, "Habitat type");
+  nameInput.dispatchEvent(new w.Event("input", { bubbles: true }));
+});
+await act(async () => { nameInput.dispatchEvent(new w.FocusEvent("focusout", { bubbles: true })); });
+assert.ok($(".ps-svg").innerHTML.includes(">Habitat type<"), "renamed column shows in the figure");
+console.log("ok rename column");
 
 // export SVG
 await click(btn("Export ▾"));

@@ -47,3 +47,37 @@ export function defaultSpec() {
     layers: [makeLayer("tipLabels")],
   };
 }
+
+// Rename a data column everywhere it is used: the table header and rows, every layer that
+// refers to it, branch colouring, and its colour-scale settings. Returns a new doc.
+export function renameColumn(doc, from, to) {
+  const name = String(to ?? "").trim();
+  const t = doc.table;
+  if (!t || !name || name === from) return doc;
+  if (t.columns.some((c) => c.name === name)) throw new Error(`There is already a column called "${name}"`);
+  if (!t.columns.some((c) => c.name === from)) return doc;
+  const sw = (v) => (v === from ? name : v);
+  const table = {
+    ...t,
+    key: sw(t.key),
+    columns: t.columns.map((c) => (c.name === from ? { ...c, name } : c)),
+    rows: t.rows.map((r) => {
+      const o = {};
+      for (const [k, v] of Object.entries(r)) o[k === from ? name : k] = v;
+      return o;
+    }),
+  };
+  const spec = structuredClone(doc.spec);
+  spec.layers = spec.layers.map((l) => {
+    const n = { ...l };
+    for (const k of ["column", "colorBy", "labelColumn"]) if (k in n) n[k] = sw(n[k]);
+    if (Array.isArray(n.columns)) n.columns = n.columns.map(sw);
+    return n;
+  });
+  spec.branches.colorColumn = sw(spec.branches.colorColumn);
+  if (spec.scales && from in spec.scales) {
+    spec.scales[name] = spec.scales[from];
+    delete spec.scales[from];
+  }
+  return { ...doc, table, spec };
+}
