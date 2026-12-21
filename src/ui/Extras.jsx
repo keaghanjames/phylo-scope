@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import * as d3 from "d3";
 import { walk, isTip, findById, descendantTips } from "../core/tree.js";
 import { toNewick } from "../core/io/newick.js";
+import { silhouetteCredits } from "../core/silhouette.js";
 import { selectionPD, rootPath, selectionMRCA, lttPoints, hasLengths, withNotes, groupsByColumn } from "../core/treestats.js";
 import { X } from "lucide-react";
 
@@ -188,15 +189,59 @@ export function SourceModal({ tree, notes, onClose, onApply }) {
   );
 }
 
-export function CiteModal({ onClose }) {
+// Packages whose methods phyloScope uses; shown in How to cite and at the end of the tour
+const REFS = [
+  { pkg: "ggtree", why: "the layered approach to drawing trees, and the R code export",
+    text: "Yu, G., Smith, D. K., Zhu, H., Guan, Y., & Lam, T. T.-Y. (2017). ggtree: an R package for visualization and annotation of phylogenetic trees with their covariates and other associated data. Methods in Ecology and Evolution, 8(1), 28–36. https://doi.org/10.1111/2041-210X.12628",
+    bib: "@article{yu2017ggtree,\n  author  = {Yu, Guangchuang and Smith, David K. and Zhu, Huachen and Guan, Yi and Lam, Tommy Tsan-Yuk},\n  title   = {ggtree: an R package for visualization and annotation of phylogenetic trees with their covariates and other associated data},\n  journal = {Methods in Ecology and Evolution},\n  volume  = {8},\n  number  = {1},\n  pages   = {28--36},\n  year    = {2017},\n  doi     = {10.1111/2041-210X.12628}\n}" },
+  { pkg: "ape", why: "tree handling, node numbering and Mk ancestral states",
+    text: "Paradis, E., & Schliep, K. (2019). ape 5.0: an environment for modern phylogenetics and evolutionary analyses in R. Bioinformatics, 35(3), 526–528. https://doi.org/10.1093/bioinformatics/bty633",
+    bib: "@article{paradis2019ape,\n  author  = {Paradis, Emmanuel and Schliep, Klaus},\n  title   = {ape 5.0: an environment for modern phylogenetics and evolutionary analyses in R},\n  journal = {Bioinformatics},\n  volume  = {35},\n  number  = {3},\n  pages   = {526--528},\n  year    = {2019},\n  doi     = {10.1093/bioinformatics/bty633}\n}" },
+  { pkg: "phytools", why: "Brownian-motion ancestral states and their intervals (fastAnc)",
+    text: "Revell, L. J. (2012). phytools: an R package for phylogenetic comparative biology (and other things). Methods in Ecology and Evolution, 3(2), 217–223. https://doi.org/10.1111/j.2041-210X.2011.00169.x",
+    bib: "@article{revell2012phytools,\n  author  = {Revell, Liam J.},\n  title   = {phytools: an R package for phylogenetic comparative biology (and other things)},\n  journal = {Methods in Ecology and Evolution},\n  volume  = {3},\n  number  = {2},\n  pages   = {217--223},\n  year    = {2012},\n  doi     = {10.1111/j.2041-210X.2011.00169.x}\n}" },
+];
+const RPHYLOPIC = {
+  text: "Gearty, W., & Jones, L. A. (2023). rphylopic: An R package for fetching, transforming, and visualising PhyloPic silhouettes. Methods in Ecology and Evolution, 14(11), 2700–2708. https://doi.org/10.1111/2041-210X.14221",
+  bib: "@article{gearty2023rphylopic,\n  author  = {Gearty, William and Jones, Lewis A.},\n  title   = {rphylopic: An R package for fetching, transforming, and visualising PhyloPic silhouettes},\n  journal = {Methods in Ecology and Evolution},\n  volume  = {14},\n  number  = {11},\n  pages   = {2700--2708},\n  year    = {2023},\n  doi     = {10.1111/2041-210X.14221}\n}",
+};
+
+function CopyButton({ text, label = "Copy" }) {
+  const [done, setDone] = useState(false);
+  return <button type="button" className="ps-mini" onClick={() => { navigator.clipboard?.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); }}>{done ? "Copied" : label}</button>;
+}
+
+export function CiteModal({ onClose, layers = [] }) {
   const apa = "Yaxley, K. J. (2026). phyloScope (Version 2.0) [Software]. https://keaghanjames.github.io/phylo-scope/";
   const bib = "@software{yaxley2026phyloscope,\n  author  = {Yaxley, Keaghan J.},\n  title   = {phyloScope},\n  version = {2.0},\n  year    = {2026},\n  url     = {https://keaghanjames.github.io/phylo-scope/}\n}";
+  const credits = silhouetteCredits(layers);
+  const usesSil = layers.some((l) => l.type === "silhouette");
+  const allBib = [bib, ...REFS.map((r) => r.bib), ...(usesSil ? [RPHYLOPIC.bib] : [])].join("\n\n");
   return (
-    <Modal title="How to cite" onClose={onClose}>
-      <p>Please cite phyloScope as:</p>
-      {[["APA", apa], ["BibTeX", bib]].map(([k, t]) => (
-        <div key={k} className="ps-cite"><div className="ps-row-label"><b>{k}</b> <button className="ps-mini" onClick={() => navigator.clipboard?.writeText(t)}>Copy</button></div><pre>{t}</pre></div>
-      ))}
+    <Modal title="How to cite" onClose={onClose} wide>
+      <div className="ps-cite">
+        <div className="ps-cite-head"><h4>phyloScope</h4><CopyButton text={apa} /><CopyButton text={bib} label="Copy BibTeX" /></div>
+        <p className="ps-ref">{apa}</p>
+      </div>
+      <div className="ps-cite">
+        <div className="ps-cite-head"><h4>Please also cite the R packages it builds on</h4></div>
+        <p className="ps-dim">phyloScope is a point-and-click route to methods from these packages, so credit belongs with them too.</p>
+        {REFS.map((r) => (
+          <div key={r.pkg} className="ps-ref-row">
+            <p className="ps-ref"><b>{r.pkg}</b> <span className="ps-dim">for {r.why}</span><br />{r.text}</p>
+            <CopyButton text={r.text} />
+          </div>
+        ))}
+      </div>
+      <div className="ps-cite">
+        <div className="ps-cite-head"><h4>Silhouettes from PhyloPic</h4></div>
+        <p className="ps-ref">Silhouettes come from <a href="https://www.phylopic.org" target="_blank" rel="noreferrer">PhyloPic</a>, a free database of organism silhouettes drawn by many contributors. Mentioning PhyloPic is appreciated, and silhouettes under a CC BY licence must credit their creator. If you redraw the figure in R, rphylopic fetches the same images.</p>
+        {credits.sentence
+          ? <div className="ps-ref-row"><p className="ps-ref"><span className="ps-dim">For this figure:</span><br />{credits.sentence}</p><CopyButton text={credits.sentence} /></div>
+          : <p className="ps-dim">This figure has no PhyloPic silhouettes, so it needs no image credits.</p>}
+        {usesSil && <div className="ps-ref-row"><p className="ps-ref"><b>rphylopic</b> <span className="ps-dim">if you use the R export</span><br />{RPHYLOPIC.text}</p><CopyButton text={RPHYLOPIC.text} /></div>}
+      </div>
+      <div className="ps-modal-actions"><CopyButton text={allBib} label="Copy all as BibTeX" /></div>
     </Modal>
   );
 }

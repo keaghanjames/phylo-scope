@@ -29,7 +29,7 @@ const TOUR = [
   },
   {
     title: "Built on R's tree tools",
-    body: "The methods behind phyloScope belong to ggtree (Yu et al. 2017), ape (Paradis & Schliep 2019) and phytools (Revell 2012). If a phyloScope figure ends up in a paper, please cite those packages alongside it.",
+    body: "The methods behind phyloScope belong to ggtree (Yu et al. 2017), ape (Paradis & Schliep 2019) and phytools (Revell 2012). Silhouettes come from PhyloPic and its contributors. If a phyloScope figure ends up in a paper, How to cite lists all of them, ready to copy.",
     cite: true,
   },
 ];
@@ -95,7 +95,7 @@ export function Tour({ step, setStep, onClose, setTab, onCite }) {
         <h3>{s.title}</h3>
         <p>{s.body}</p>
         <div className="ps-tour-actions">
-          {s.cite && <button type="button" className="ps-link" onClick={onCite}>How to cite phyloScope</button>}
+          {s.cite && <button type="button" className="ps-link" onClick={onCite}>How to cite</button>}
           <span className="ps-tour-spacer" />
           {step > 0 && <button type="button" className="ps-btn" onClick={() => setStep(step - 1)}>Back</button>}
           <button type="button" className="ps-btn primary" onClick={() => (last ? onClose() : setStep(step + 1))}>{last ? "Done" : step === 0 ? "Start" : "Next"}</button>

@@ -592,7 +592,7 @@ export default function Studio() {
       {modal === "groups" && <GroupsModal tree={doc.tree} rowOf={joinTipData(doc.tree, doc.table).map} columns={doc.table ? doc.table.columns.filter((c) => c.type === "discrete").map((c) => c.name) : []} onApply={applyGroups} onClose={() => setModal(null)} />}
       {modal === "ltt" && <LTTModal tree={fig && !fig.error && focusId != null ? findById(doc.tree, focusId) : doc.tree} onClose={() => setModal(null)} />}
       {modal === "source" && <SourceModal tree={doc.tree} notes={doc.spec.notes?.items} onClose={() => setModal(null)} onApply={(t) => { setModal(null); loadTreeText(t, doc.name); }} />}
-      {modal === "cite" && <CiteModal onClose={() => setModal(null)} />}
+      {modal === "cite" && <CiteModal layers={doc.spec.layers} onClose={() => setModal(null)} />}
       {tour != null && <Tour step={tour} setStep={setTour} setTab={setTab} onClose={() => setTour(null)} onCite={() => { setTour(null); setModal("cite"); }} />}
       {modal === "feedback" && <FeedbackModal onClose={() => setModal(null)} />}
       {modal === "news" && <WhatsNewModal build={BUILD} onClose={() => { localStorage.setItem("phyloscope2-seen-news", "1"); setModal(null); }} />}

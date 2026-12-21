@@ -271,3 +271,16 @@ select.ps-input { padding: 0 4px; }
 .ps-tour-spacer { flex: 1; }
 .ps-tour-actions .ps-link { font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { .ps-tour-spot, .ps-tour-card { transition: none; } }
+
+/* how to cite */
+.ps-cite { padding: 12px 0; border-bottom: 1px solid var(--ps-line); }
+.ps-cite:first-of-type { padding-top: 0; }
+.ps-cite-head { display: flex; align-items: center; gap: 8px; }
+.ps-cite-head h4 { margin: 0; font-size: 14px; flex: 1; }
+.ps-ref { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--ps-text2); }
+.ps-ref b { color: var(--ps-ink); }
+.ps-ref-row { display: flex; align-items: flex-start; gap: 12px; }
+.ps-ref-row .ps-ref { flex: 1; }
+.ps-ref-row .ps-mini { margin-top: 8px; }
+.ps-cite .ps-dim { margin: 8px 0 0; }
+.ps-modal.wide { max-height: 90vh; overflow: auto; }
